@@ -141,22 +141,6 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     }
 }
 
-/** REGISTRO DE TESTE TEMPORÁRIO (versão de teste): anota rolagem, inércia, quadros lentos e leitura de imagens dos quadrinhos. */
-object Dbg {
-    private val sb = StringBuilder()
-    private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-    @Volatile var on = false
-
-    @Synchronized fun log(m: String) {
-        if (!on) return
-        sb.append(fmt.format(java.util.Date())).append(' ').append(m).append('\n')
-        if (sb.length > 120000) sb.delete(0, sb.length - 90000)
-    }
-
-    @Synchronized fun text(): String = sb.toString()
-    @Synchronized fun clear() = sb.setLength(0)
-}
-
 /** LinearLayoutManager que permite travar a rolagem lateral feita com o dedo. */
 class PagerLayoutManager(context: Context, orientation: Int) :
     LinearLayoutManager(context, orientation, false) {
@@ -1267,28 +1251,6 @@ class MainActivity : AppCompatActivity() {
         bar.addView(row2, row2Lp)
         rowTwo = row2
 
-        // --- VERSÃO DE TESTE: registro de rolagem (toque = copiar, segurar = limpar) ---
-        val dbgBtn = makeBtn("Registro (teste): toque = copiar, segurar = limpar") {
-            val head = "LeitorReflow registro de teste | ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE}\n"
-            val txt = head + Dbg.text()
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("registro", txt))
-            Toast.makeText(this, "Registro copiado (${txt.count { it == '\n' }} linhas). Cole no chat.", Toast.LENGTH_LONG).show()
-        }
-        dbgBtn.setOnLongClickListener {
-            Dbg.clear()
-            Toast.makeText(this, "Registro limpo.", Toast.LENGTH_SHORT).show()
-            true
-        }
-        Dbg.on = true
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(dbgBtn)
-        val row3Lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        row3Lp.topMargin = dp(2)
-        bar.addView(row3, row3Lp)
-
         status = TextView(this).apply {
             text = "Toque em Abrir e escolha um PDF, DOC, DOCX, EPUB, CBZ, CBR ou CB7."
             textSize = 13f
@@ -1845,7 +1807,7 @@ class MainActivity : AppCompatActivity() {
                 saveCenter() // o zoom lembrado leva junto a centralização atual
             }
         })
-        if (!docIsComic) box.addView(row("Lembrar modo PDF", keepMode) { c ->
+        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Lembrar modo PDF", keepMode) { c ->
             keepMode = c
             prefs.edit().putBoolean(dk("remM"), c).apply()
             if (c) saveDocSettings()
@@ -2035,7 +1997,9 @@ class MainActivity : AppCompatActivity() {
         val bg = if (night) Color.parseColor("#121212") else Color.parseColor("#FAF8F3")
         val gap = if (night) Color.parseColor("#0A0A0A") else Color.parseColor("#C9C5B9")
         val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
-        val barBg = if (night) Color.parseColor("#F01E1E1E") else Color.parseColor("#F0E9E5DA")
+        // no Refluxo o fundo da barra é opaco e contrastante: as frestas entre os botões formam linhas nítidas
+        val barBg = if (reflowMode) (if (night) Color.parseColor("#000000") else Color.parseColor("#FFFFFF"))
+        else if (night) Color.parseColor("#F01E1E1E") else Color.parseColor("#F0E9E5DA")
         root.setBackgroundColor(bg)
         hScroll.setBackgroundColor(if (reflowMode) bg else gap)
         list.setBackgroundColor(if (reflowMode) bg else gap)
@@ -2980,7 +2944,6 @@ class MainActivity : AppCompatActivity() {
                             val imgPaths = try {
                                 savePageImages(myStripper, i, res.text.length, imgDir, scanFigsNow)
                             } catch (t: Throwable) {
-                                Dbg.log("Figuras: erro na página ${i + 1}: ${t.javaClass.simpleName}: ${t.message}")
                                 emptyList()
                             }
                             val pt = PageText(res.text, res.spans, true, if (imgPaths.isEmpty()) null else imgPaths.joinToString("\n"))
@@ -3231,9 +3194,7 @@ class MainActivity : AppCompatActivity() {
                     crop.recycle()
                     out.add(f.path)
                     n++
-                    Dbg.log("Figuras pág ${page + 1}: recorte detectado ${fx1 - fx0}x${fy1 - fy0}px (espaço de ${(g[1] - g[0]).toInt()} pt sem texto)")
                 } catch (t: Throwable) {
-                    Dbg.log("Figuras pág ${page + 1}: erro no recorte: ${t.javaClass.simpleName}: ${t.message}")
                     try { f.delete() } catch (_: Throwable) {}
                 }
             }
@@ -3248,7 +3209,6 @@ class MainActivity : AppCompatActivity() {
     private fun savePageImages(st: LinkStripper, page: Int, textLen: Int, dir: File, scan: Boolean = false): List<String> {
         val nDo = st.doSeen.size
         if (page < 5 || st.foundImages.isNotEmpty() || nDo > 0) {
-            Dbg.log("Figuras pág ${page + 1}: operadores Do=$nDo [${st.doSeen.joinToString(",")}] imagens=${st.foundImages.size} texto=$textLen área=${st.pageAreaPt.toInt()}")
         }
         if (st.foundImages.isEmpty()) return emptyList()
         val area = st.pageAreaPt
@@ -3260,7 +3220,6 @@ class MainActivity : AppCompatActivity() {
             .sortedByDescending { it.y + it.hPt }
             .distinctBy { Triple(it.img.getWidth(), it.img.getHeight(), (it.y / 5f).toInt()) }
             .take(6)
-        Dbg.log("Figuras pág ${page + 1}: candidatas após filtros=${cands.size} (de ${st.foundImages.size}): ${st.foundImages.joinToString(" | ") { "${it.img.getWidth()}x${it.img.getHeight()}px ${it.wPt.toInt()}x${it.hPt.toInt()}pt" }}")
         if (cands.isEmpty()) {
             // PDF escaneado com OCR: a página inteira é uma imagem; procura figuras pelos espaços sem texto
             val full = st.foundImages.filter { area > 0f && it.wPt * it.hPt > 0.6f * area }
@@ -3315,14 +3274,12 @@ class MainActivity : AppCompatActivity() {
                     java.io.FileOutputStream(f).use { finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
                     finalBmp.recycle()
                 } catch (t: Throwable) {
-                    Dbg.log("Figuras pág ${page + 1}: erro ao salvar: ${t.javaClass.simpleName}: ${t.message}")
                     try { f.delete() } catch (_: Throwable) {}
                     continue
                 }
             }
             out.add(f.path)
         }
-        Dbg.log("Figuras pág ${page + 1}: salvas=${out.size}")
         return out
     }
 
