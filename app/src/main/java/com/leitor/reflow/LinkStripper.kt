@@ -59,6 +59,11 @@ class LinkStripper : PDFTextStripper() {
     val foundImages = ArrayList<FoundImage>()
     val doSeen = ArrayList<String>() // teste: tipos dos objetos desenhados (operador Do) na página
     var pageAreaPt = 0f // área da página (pontos²), calculada em extractPageText
+    var pageHeightPt = 0f
+    var pageWidthPt = 0f
+
+    /** Caracteres da última página lida (posição na página, para achar espaços sem texto). */
+    fun pageGlyphs(): List<Glyph> = glyphs
 
     override fun processOperator(operator: Operator, operands: MutableList<COSBase>) {
         if (captureImages && collect && (operator.getName() == "BI" || operator.getName() == "EI")) doSeen.add("inline:" + operator.getName())
@@ -130,11 +135,14 @@ class LinkStripper : PDFTextStripper() {
         glyphs.clear()
         foundImages.clear()
         doSeen.clear()
-        pageAreaPt = try {
-            pageW * doc.getPage(page1 - 1).getMediaBox().getHeight()
+        pageWidthPt = pageW
+        pageHeightPt = try {
+            val pg = doc.getPage(page1 - 1)
+            if (pg.getRotation() % 180 != 0) pg.getMediaBox().getWidth() else pg.getMediaBox().getHeight()
         } catch (_: Throwable) {
             0f
         }
+        pageAreaPt = pageW * pageHeightPt
         collect = true
         clearFilter()
         val plain = try {

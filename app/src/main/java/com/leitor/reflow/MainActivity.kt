@@ -550,6 +550,7 @@ class MainActivity : AppCompatActivity() {
     private var keepLayout = false // deste PDF: lembrar o deslizamento (Vertical/Horizontal)
     private var keepNight = false // deste PDF: lembrar Dia/Noite
     private var keepRot = false // deste PDF: lembrar a rotação da tela
+    private var scanFigs = false // deste PDF: detectar figuras em PDF escaneado (experimental)
     private var rotation = 0 // 0 = automática/padrão, 1..3 = 90°, 180°, 270° à direita
     private var barVisible = true
     private var barShownAt = 0L // quando o menu apareceu por último (toque duplo atrasado não deve acionar um botão)
@@ -1832,6 +1833,17 @@ class MainActivity : AppCompatActivity() {
                 saveCenter() // o zoom lembrado leva junto a centralização atual
             }
         })
+        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Detectar figuras em PDF escaneado (experimental)", scanFigs) { c ->
+            scanFigs = c
+            prefs.edit().putBoolean(dk("scanFigs"), c).apply()
+            // o texto/figuras já extraídos eram de outro modo de detecção: extrai de novo
+            pagesUri = null
+            pagesComplete = false
+            if (reflowMode) {
+                if (pendingPage < 0 && (list.adapter?.itemCount ?: 0) > 0) pendingPage = currentPage()
+                show()
+            }
+        })
         if (!docIsComic) box.addView(row("Lembrar modo", keepMode) { c ->
             keepMode = c
             prefs.edit().putBoolean(dk("remM"), c).apply()
@@ -2676,6 +2688,7 @@ class MainActivity : AppCompatActivity() {
         keepLayout = dp0.getBoolean(dk("remL"), false)
         keepNight = dp0.getBoolean(dk("remN"), false)
         keepRot = dp0.getBoolean(dk("remR"), false)
+        scanFigs = dp0.getBoolean(dk("scanFigs"), false)
         rotation = if (keepRot) dp0.getInt(dk("rot"), 0).coerceIn(0, 3) else 0
         applyRotation()
         pendingPage = if (rememberPage) dp0.getInt(currentKey, -1) else -1
@@ -2769,7 +2782,8 @@ class MainActivity : AppCompatActivity() {
             restorePending()
             updatePageIndicator()
         }
-        val cacheFile = reflowCacheFile(currentKey)
+        val scanFigsNow = scanFigs
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs1" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -2964,7 +2978,7 @@ class MainActivity : AppCompatActivity() {
                             if (token != loadToken) return@worker
                             if (res.text.isNotBlank()) withTextA.incrementAndGet()
                             val imgPaths = try {
-                                savePageImages(myStripper, i, res.text.length, imgDir)
+                                savePageImages(myStripper, i, res.text.length, imgDir, scanFigsNow)
                             } catch (t: Throwable) {
                                 Dbg.log("Figuras: erro na página ${i + 1}: ${t.javaClass.simpleName}: ${t.message}")
                                 emptyList()
@@ -3117,8 +3131,117 @@ class MainActivity : AppCompatActivity() {
         return String(b, Charsets.UTF_8)
     }
 
+    /**
+     * PDF escaneado com texto (OCR): acha trechos da página sem texto que têm "tinta" (provável figura) e recorta
+     * esse trecho da imagem da página. Aproximado: figuras com texto de OCR por cima não são achadas.
+     */
+    private fun detectScannedFigures(st: LinkStripper, fi: FoundImage, page: Int, dir: File): List<String> {
+        val gl = st.pageGlyphs().filter { it.ch.isNotBlank() && it.size > 0f }
+        val pageH = st.pageHeightPt
+        val pageW = st.pageWidthPt
+        if (gl.size < 20 || pageH <= 0f || pageW <= 0f) return emptyList()
+        val w0 = fi.img.getWidth()
+        val h0 = fi.img.getHeight()
+        var sub = 1
+        while ((w0 / sub).toLong() * (h0 / sub) > 3_000_000L) sub++
+        val bmp: Bitmap = (try {
+            if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
+        } catch (_: Throwable) {
+            null
+        }) ?: return emptyList()
+        val out = ArrayList<String>()
+        try {
+            val bw = bmp.width
+            val bh = bmp.height
+            val sy = bh / pageH
+            // faixas verticais ocupadas por linhas de texto (em pontos)
+            val sizes = gl.map { it.size }.sorted()
+            val med = sizes[sizes.size / 2]
+            val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size) }.sortedBy { it[0] }
+            val bands = ArrayList<FloatArray>()
+            for (a in iv) {
+                val last = bands.lastOrNull()
+                if (last != null && a[0] <= last[1] + 0.6f * med) {
+                    if (a[1] > last[1]) last[1] = a[1]
+                } else {
+                    bands.add(floatArrayOf(a[0], a[1]))
+                }
+            }
+            // espaços sem texto: no meio da página a partir de 10% da altura; no topo/rodapé só se bem maiores (margem)
+            val gaps = ArrayList<FloatArray>()
+            if (bands.first()[0] > 0.18f * pageH) gaps.add(floatArrayOf(0f, bands.first()[0]))
+            for (k in 0 until bands.size - 1) {
+                val g0 = bands[k][1]
+                val g1 = bands[k + 1][0]
+                if (g1 - g0 >= maxOf(0.10f * pageH, 3.5f * med)) gaps.add(floatArrayOf(g0, g1))
+            }
+            if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
+            var n = 0
+            for (g in gaps) {
+                if (n >= 4) break
+                val py0 = (g[0] * sy).toInt().coerceIn(0, bh - 1) + (0.01f * bh).toInt()
+                val py1 = (g[1] * sy).toInt().coerceIn(0, bh) - (0.01f * bh).toInt()
+                val x0 = (0.03f * bw).toInt()
+                val x1 = (0.97f * bw).toInt()
+                if (py1 - py0 < 0.06f * bh) continue
+                val step = 3
+                val rows = (py1 - py0) / step
+                val cols = (x1 - x0) / step
+                if (rows < 8 || cols < 8) continue
+                val lum = IntArray(rows * cols)
+                for (ry in 0 until rows) for (cx in 0 until cols) {
+                    val c = bmp.getPixel(x0 + cx * step, py0 + ry * step)
+                    lum[ry * cols + cx] = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
+                }
+                val sorted = lum.sortedArray()
+                val paper = sorted[(sorted.size * 0.8f).toInt().coerceAtMost(sorted.size - 1)]
+                val thr = paper - 55
+                val rowInk = IntArray(rows)
+                val colInk = IntArray(cols)
+                var total = 0
+                for (ry in 0 until rows) for (cx in 0 until cols) {
+                    if (lum[ry * cols + cx] < thr) {
+                        rowInk[ry]++
+                        colInk[cx]++
+                        total++
+                    }
+                }
+                if (total < 0.015f * rows * cols) continue // quase só papel em branco
+                val rMin = maxOf(2, (0.01f * cols).toInt())
+                val cMin = maxOf(2, (0.01f * rows).toInt())
+                val ry0 = (0 until rows).firstOrNull { rowInk[it] >= rMin } ?: continue
+                val ry1 = (rows - 1 downTo 0).firstOrNull { rowInk[it] >= rMin } ?: continue
+                val cx0 = (0 until cols).firstOrNull { colInk[it] >= cMin } ?: continue
+                val cx1 = (cols - 1 downTo 0).firstOrNull { colInk[it] >= cMin } ?: continue
+                val padX = (0.015f * bw).toInt()
+                val padY = (0.015f * bh).toInt()
+                val fx0 = (x0 + cx0 * step - padX).coerceAtLeast(0)
+                val fx1 = (x0 + cx1 * step + padX).coerceAtMost(bw)
+                val fy0 = (py0 + ry0 * step - padY).coerceAtLeast(0)
+                val fy1 = (py0 + ry1 * step + padY).coerceAtMost(bh)
+                if (fx1 - fx0 < 0.12f * bw || fy1 - fy0 < 0.06f * bh) continue
+                val f = File(dir, "p%05d_s%d.jpg".format(page, n))
+                try {
+                    dir.mkdirs()
+                    val crop = Bitmap.createBitmap(bmp, fx0, fy0, fx1 - fx0, fy1 - fy0)
+                    java.io.FileOutputStream(f).use { crop.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    crop.recycle()
+                    out.add(f.path)
+                    n++
+                    Dbg.log("Figuras pág ${page + 1}: recorte detectado ${fx1 - fx0}x${fy1 - fy0}px (espaço de ${(g[1] - g[0]).toInt()} pt sem texto)")
+                } catch (t: Throwable) {
+                    Dbg.log("Figuras pág ${page + 1}: erro no recorte: ${t.javaClass.simpleName}: ${t.message}")
+                    try { f.delete() } catch (_: Throwable) {}
+                }
+            }
+        } finally {
+            bmp.recycle()
+        }
+        return out
+    }
+
     /** Salva em arquivos as figuras da página recém-lida (maiores que ~50 pt); devolve os caminhos, de cima para baixo. */
-    private fun savePageImages(st: LinkStripper, page: Int, textLen: Int, dir: File): List<String> {
+    private fun savePageImages(st: LinkStripper, page: Int, textLen: Int, dir: File, scan: Boolean = false): List<String> {
         val nDo = st.doSeen.size
         if (page < 5 || st.foundImages.isNotEmpty() || nDo > 0) {
             Dbg.log("Figuras pág ${page + 1}: operadores Do=$nDo [${st.doSeen.joinToString(",")}] imagens=${st.foundImages.size} texto=$textLen área=${st.pageAreaPt.toInt()}")
@@ -3134,7 +3257,13 @@ class MainActivity : AppCompatActivity() {
             .distinctBy { Triple(it.img.getWidth(), it.img.getHeight(), (it.y / 5f).toInt()) }
             .take(6)
         Dbg.log("Figuras pág ${page + 1}: candidatas após filtros=${cands.size} (de ${st.foundImages.size}): ${st.foundImages.joinToString(" | ") { "${it.img.getWidth()}x${it.img.getHeight()}px ${it.wPt.toInt()}x${it.hPt.toInt()}pt" }}")
-        if (cands.isEmpty()) return emptyList()
+        if (cands.isEmpty()) {
+            // PDF escaneado com OCR: a página inteira é uma imagem; procura figuras pelos espaços sem texto
+            val full = st.foundImages.filter { area > 0f && it.wPt * it.hPt > 0.6f * area }
+                .maxByOrNull { it.wPt * it.hPt }
+            if (scan && full != null && textLen > 200) return detectScannedFigures(st, full, page, dir)
+            return emptyList()
+        }
         dir.mkdirs()
         val out = ArrayList<String>()
         for ((k, fi) in cands.withIndex()) {
