@@ -141,22 +141,6 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     }
 }
 
-/** REGISTRO DE TESTE TEMPORÁRIO (versão de teste): anota rolagem, inércia, quadros lentos e leitura de imagens dos quadrinhos. */
-object Dbg {
-    private val sb = StringBuilder()
-    private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-    @Volatile var on = false
-
-    @Synchronized fun log(m: String) {
-        if (!on) return
-        sb.append(fmt.format(java.util.Date())).append(' ').append(m).append('\n')
-        if (sb.length > 120000) sb.delete(0, sb.length - 90000)
-    }
-
-    @Synchronized fun text(): String = sb.toString()
-    @Synchronized fun clear() = sb.setLength(0)
-}
-
 /** LinearLayoutManager que permite travar a rolagem lateral feita com o dedo. */
 class PagerLayoutManager(context: Context, orientation: Int) :
     LinearLayoutManager(context, orientation, false) {
@@ -666,7 +650,6 @@ class MainActivity : AppCompatActivity() {
                 // um link acabou de ser tocado: não alterna a barra
                 if (SystemClock.uptimeMillis() - lastLinkTap < 700) return false
                 if (SystemClock.uptimeMillis() - lastImgTap < 700) return false // toque numa figura abre o visualizador
-                Dbg.log("Toque: confirmado x=${e.x.toInt()} (idade do bloqueio=${SystemClock.uptimeMillis() - lastLinkTap} ms)")
                 if (overOverlay(e)) return false
                 val w = root.width
                 val h = root.height
@@ -691,7 +674,6 @@ class MainActivity : AppCompatActivity() {
             // toques rápidos seguidos na borda viravam "toque duplo" e a página não trocava:
             // guarda o lado do primeiro toque e troca uma página por toque
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                Dbg.log("Toque: toque simples x=${e.x.toInt()} borda=${edgeDir(e.x, e.y)}")
                 lastEdgeDir = edgeDir(e.x, e.y)
                 lastEdgeTime = SystemClock.uptimeMillis()
                 return false
@@ -701,7 +683,6 @@ class MainActivity : AppCompatActivity() {
                 if (e.actionMasked != MotionEvent.ACTION_UP || overOverlay(e)) return false
                 val d = edgeDir(e.x, e.y)
                 if (d == 0) return false
-                Dbg.log("Toque: toque duplo na borda d=$d (idade do bloqueio=${SystemClock.uptimeMillis() - lastLinkTap} ms)")
                 val n = if (lastEdgeDir == d && SystemClock.uptimeMillis() - lastEdgeTime < 800) 2 else 1
                 // depois do toque ser tratado (um link tocado não deve virar a página)
                 root.post {
@@ -820,7 +801,6 @@ class MainActivity : AppCompatActivity() {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
             selGesture = anyTextSelection()
-            Dbg.log("Toque: BAIXO x=${ev.x.toInt()} y=${ev.y.toInt()} marcado=$selGesture (selA=$selA arrastando=$selDragging reflow=$reflowMode)")
             if (selGesture) lastLinkTap = SystemClock.uptimeMillis()
             cancelComicFling()
             pinchedRecently = false
@@ -888,7 +868,6 @@ class MainActivity : AppCompatActivity() {
         }
         val handled = super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP && (selGesture || anyTextSelection())) {
-            Dbg.log("Toque: SOLTOU x=${ev.x.toInt()} duração=${ev.eventTime - ev.downTime} ms marcado=${anyTextSelection()} selA=$selA")
             // tocar e segurar para marcar uma palavra (ou tocar para desmarcar): não troca a página
             lastLinkTap = SystemClock.uptimeMillis()
         }
@@ -1236,28 +1215,6 @@ class MainActivity : AppCompatActivity() {
         row2Lp.topMargin = dp(2)
         bar.addView(row2, row2Lp)
         rowTwo = row2
-
-        // --- VERSÃO DE TESTE: registro de rolagem (toque = copiar, segurar = limpar) ---
-        val dbgBtn = makeBtn("Registro (teste): toque = copiar, segurar = limpar") {
-            val head = "LeitorReflow registro de teste | ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE}\n"
-            val txt = head + Dbg.text()
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("registro", txt))
-            Toast.makeText(this, "Registro copiado (${txt.count { it == '\n' }} linhas). Cole no chat.", Toast.LENGTH_LONG).show()
-        }
-        dbgBtn.setOnLongClickListener {
-            Dbg.clear()
-            Toast.makeText(this, "Registro limpo.", Toast.LENGTH_SHORT).show()
-            true
-        }
-        Dbg.on = true
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(dbgBtn)
-        val row3Lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        row3Lp.topMargin = dp(2)
-        bar.addView(row3, row3Lp)
 
         status = TextView(this).apply {
             text = "Toque em Abrir e escolha um PDF, DOC, DOCX, EPUB, CBZ, CBR ou CB7."
@@ -2231,7 +2188,6 @@ class MainActivity : AppCompatActivity() {
 
     /** Toque na borda: vai para a página seguinte (+1) ou anterior (-1), em qualquer modo e formato. */
     private fun pageStep(delta: Int) {
-        Dbg.log("Toque: pageStep($delta) chamado")
         val count = list.adapter?.itemCount ?: 0
         if (count == 0) return
         if (!isBook && !reflowMode && zoom > 1f) { // Original (PDF e quadrinhos) com zoom
