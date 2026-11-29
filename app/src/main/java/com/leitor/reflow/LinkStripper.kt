@@ -1,6 +1,10 @@
 package com.leitor.reflow
 
+import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI
@@ -11,6 +15,9 @@ import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.P
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlin.math.abs
+
+/** Figura encontrada numa página: tamanho na página (em pontos) e altura da base (maior = mais acima). */
+class FoundImage(val img: PDImageXObject, val wPt: Float, val hPt: Float, val y: Float)
 
 /** Destino de um link: página interna (page >= 0) ou endereço externo (uri). */
 class LinkTarget(val page: Int, val uri: String?)
@@ -46,6 +53,26 @@ fun pageWidth(page: PDPage): Float {
 class LinkStripper : PDFTextStripper() {
 
     var pageLinks: List<PageLink> = emptyList()
+
+    /** Se ligado, [extractPageText] também anota as figuras da página em [foundImages]. */
+    var captureImages = false
+    val foundImages = ArrayList<FoundImage>()
+    var pageAreaPt = 0f // área da página (pontos²), calculada em extractPageText
+
+    override fun processOperator(operator: Operator, operands: MutableList<COSBase>) {
+        if (captureImages && collect && operator.getName() == "Do" && operands.isNotEmpty()) {
+            try {
+                val nm = operands[0] as? COSName
+                val xo = if (nm != null) getResources().getXObject(nm) else null
+                if (xo is PDImageXObject) {
+                    val m = getGraphicsState().getCurrentTransformationMatrix()
+                    foundImages.add(FoundImage(xo, abs(m.getScalingFactorX()), abs(m.getScalingFactorY()), m.getTranslateY()))
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        super.processOperator(operator, operands)
+    }
 
     private val glyphs = ArrayList<Glyph>()
     private var collect = false
@@ -98,6 +125,12 @@ class LinkStripper : PDFTextStripper() {
         setStartPage(page1)
         setEndPage(page1)
         glyphs.clear()
+        foundImages.clear()
+        pageAreaPt = try {
+            pageW * doc.getPage(page1 - 1).getMediaBox().getHeight()
+        } catch (_: Throwable) {
+            0f
+        }
         collect = true
         clearFilter()
         val plain = try {

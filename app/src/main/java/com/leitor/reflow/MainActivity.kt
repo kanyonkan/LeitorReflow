@@ -412,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         const val RENDER_MAX_W = 2700 // largura máxima do desenho de base da página; acima disso o pedaço nítido completa
         const val RENDER_MAX_PIXELS = 12_000_000L // ~48 MB por página de base (o Android recusa bitmaps acima de ~100 MB)
         const val MAX_HITS = 300
-        const val REFLOW_CACHE_VERSION = 1 // mude quando o método de extração mudar
+        const val REFLOW_CACHE_VERSION = 2 // mude quando o método de extração mudar
     }
 
     private class PageText(
@@ -2727,6 +2727,7 @@ class MainActivity : AppCompatActivity() {
             updatePageIndicator()
         }
         val cacheFile = reflowCacheFile(currentKey)
+        val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
         Thread {
@@ -2848,7 +2849,10 @@ class MainActivity : AppCompatActivity() {
                             myDoc = null
                             if (wid != 0) return@worker
                         }
-                        val myStripper = LinkStripper().apply { sortByPosition = true }
+                        val myStripper = LinkStripper().apply {
+                            sortByPosition = true
+                            captureImages = true
+                        }
                         var sinceOpen = 0
                         while (true) {
                             if (token != loadToken) return@worker
@@ -2916,7 +2920,12 @@ class MainActivity : AppCompatActivity() {
                             val res = Reflow.reflow(raw)
                             if (token != loadToken) return@worker
                             if (res.text.isNotBlank()) withTextA.incrementAndGet()
-                            val pt = PageText(res.text, res.spans)
+                            val imgPaths = try {
+                                savePageImages(myStripper, i, res.text.length, imgDir)
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+                            val pt = PageText(res.text, res.spans, true, if (imgPaths.isEmpty()) null else imgPaths.joinToString("\n"))
                             val d: Int
                             synchronized(claimLock) {
                                 local[i] = pt
@@ -3064,6 +3073,56 @@ class MainActivity : AppCompatActivity() {
         return String(b, Charsets.UTF_8)
     }
 
+    /** Salva em arquivos as figuras da página recém-lida (maiores que ~50 pt); devolve os caminhos, de cima para baixo. */
+    private fun savePageImages(st: LinkStripper, page: Int, textLen: Int, dir: File): List<String> {
+        if (st.foundImages.isEmpty()) return emptyList()
+        val area = st.pageAreaPt
+        val cands = st.foundImages
+            .filter { it.wPt >= 50f && it.hPt >= 50f }
+            .filter { it.img.getWidth() >= 80 && it.img.getHeight() >= 80 }
+            // imagem do tamanho da página com muito texto: é o fundo de um PDF escaneado com OCR, não uma figura
+            .filter { !(area > 0f && it.wPt * it.hPt > 0.85f * area && textLen > 200) }
+            .sortedByDescending { it.y + it.hPt }
+            .distinctBy { Triple(it.img.getWidth(), it.img.getHeight(), (it.y / 5f).toInt()) }
+            .take(6)
+        if (cands.isEmpty()) return emptyList()
+        dir.mkdirs()
+        val out = ArrayList<String>()
+        for ((k, fi) in cands.withIndex()) {
+            val f = File(dir, "p%05d_%d.jpg".format(page, k))
+            if (!f.exists() || f.length() == 0L) {
+                try {
+                    val w = fi.img.getWidth()
+                    val h = fi.img.getHeight()
+                    var sub = 1
+                    while ((w / sub).toLong() * (h / sub) > 6_000_000L) sub++
+                    var bmp: Bitmap? = try {
+                        if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (bmp == null) continue
+                    if (bmp.hasAlpha()) {
+                        val flat = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+                        val c = android.graphics.Canvas(flat)
+                        c.drawColor(Color.WHITE)
+                        c.drawBitmap(bmp, 0f, 0f, null)
+                        bmp.recycle()
+                        bmp = flat
+                    }
+                    val finalBmp: Bitmap = bmp
+                    java.io.FileOutputStream(f).use { finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    finalBmp.recycle()
+                } catch (_: Throwable) {
+                    try { f.delete() } catch (_: Throwable) {}
+                    continue
+                }
+            }
+            out.add(f.path)
+        }
+        return out
+    }
+
     private fun writeReflowCache(f: File, targets: List<LinkTarget>, pgs: List<PageText>) {
         try {
             val tmp = File(f.parentFile, f.name + ".tmp")
@@ -3085,6 +3144,9 @@ class MainActivity : AppCompatActivity() {
                         o.writeInt(sp.end)
                         o.writeInt(sp.id)
                     }
+                    val imgs = if (p.image != null) p.image.split('\n') else emptyList()
+                    o.writeInt(imgs.size)
+                    for (im in imgs) writeStr(o, im)
                 }
             }
             f.delete()
@@ -3094,6 +3156,12 @@ class MainActivity : AppCompatActivity() {
                 ?.sortedByDescending { it.lastModified() }
                 ?.drop(25)
                 ?.forEach { it.delete() }
+            // figuras guardadas de PDFs cujo texto já saiu do cache (só as com mais de 6 h, para não mexer nas em andamento)
+            f.parentFile?.listFiles { x -> x.isDirectory && x.name.startsWith("img_") }?.forEach { d ->
+                if (!File(d.parentFile, d.name.removePrefix("img_") + ".bin").exists() &&
+                    System.currentTimeMillis() - d.lastModified() > 6L * 3600_000L
+                ) d.deleteRecursively()
+            }
         } catch (_: Throwable) {
         }
     }
@@ -3122,7 +3190,10 @@ class MainActivity : AppCompatActivity() {
                         val id = i.readInt()
                         spans.add(Reflow.Span(st, en, id))
                     }
-                    pgs.add(PageText(text, spans))
+                    val ni = i.readInt()
+                    val imgs = ArrayList<String>(ni)
+                    for (m2 in 0 until ni) imgs.add(readStr(i))
+                    pgs.add(PageText(text, spans, true, if (imgs.isEmpty()) null else imgs.joinToString("\n")))
                 }
                 ReflowData(targets, pgs)
             }
@@ -4273,19 +4344,24 @@ class MainActivity : AppCompatActivity() {
     /** Lê e reduz uma figura do EPUB fora da tela principal; [done] roda na tela principal. */
     private fun loadEpubImage(name: String, done: (Bitmap?) -> Unit) {
         epubBmp.get(name)?.let { done(it); return }
-        val zip = epubZip ?: return
+        val isFile = name.startsWith("/") // figura de PDF: arquivo no cache
+        val zip = epubZip
+        if (!isFile && zip == null) return
         val maxW = resources.displayMetrics.widthPixels
         val maxH = resources.displayMetrics.heightPixels
         try {
             imgExec.execute {
                 val bmp = try {
-                    val e = zip.getEntry(name) ?: throw IllegalStateException()
+                    val e = if (isFile) null else (zip!!.getEntry(name) ?: throw IllegalStateException())
+                    val open: () -> java.io.InputStream = {
+                        if (isFile) java.io.FileInputStream(name) else zip!!.getInputStream(e)
+                    }
                     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    zip.getInputStream(e).use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    open().use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
                     var sample = 1
                     while (o.outWidth / (sample * 2) >= maxW && o.outHeight / (sample * 2) >= maxH) sample *= 2
                     val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                    zip.getInputStream(e).use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+                    open().use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
                 } catch (_: Throwable) {
                     null
                 }
@@ -4298,7 +4374,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Toque numa figura do EPUB: abre a figura em tela cheia, com zoom por pinça, arrasto, toque duplo e botões. */
     private fun showImageViewer(name: String) {
-        val zip = epubZip ?: return
+        val isFile = name.startsWith("/") // figura de PDF: arquivo no cache
+        val zip = epubZip
+        if (!isFile && zip == null) return
         val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val zv = ZoomImageView(this)
@@ -4329,14 +4407,17 @@ class MainActivity : AppCompatActivity() {
         try {
             imgExec.execute {
                 val bmp = try {
-                    val e = zip.getEntry(name) ?: throw IllegalStateException()
+                    val e = if (isFile) null else (zip!!.getEntry(name) ?: throw IllegalStateException())
+                    val open: () -> java.io.InputStream = {
+                        if (isFile) java.io.FileInputStream(name) else zip!!.getInputStream(e)
+                    }
                     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    zip.getInputStream(e).use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    open().use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
                     var sample = 1
                     while (o.outWidth / sample > 4096 || o.outHeight / sample > 4096 ||
                         (o.outWidth / sample).toLong() * (o.outHeight / sample) > 12_000_000L) sample *= 2
                     val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                    zip.getInputStream(e).use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+                    open().use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
                 } catch (_: Throwable) {
                     null
                 }
@@ -4380,7 +4461,10 @@ class MainActivity : AppCompatActivity() {
 
     private inner class ReflowAdapter : RecyclerView.Adapter<ReflowAdapter.VH>() {
 
-        inner class VH(val root: View, val label: TextView, val body: LinkTextView, val img: ImageView) :
+        inner class VH(
+            val root: View, val label: TextView, val body: LinkTextView, val img: ImageView,
+            val imgs: LinearLayout // figuras de uma página de PDF (Refluxo)
+        ) :
             RecyclerView.ViewHolder(root)
 
         override fun getItemViewType(position: Int): Int = if (isBook) 1 else 0
@@ -4411,7 +4495,12 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 visibility = View.GONE
             }
+            val imgs = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
             box.addView(label)
+            box.addView(imgs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             box.addView(
                 img,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -4431,12 +4520,12 @@ class MainActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     )
                 )
-                return VH(sv, label, body, img)
+                return VH(sv, label, body, img, imgs)
             }
             box.layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            return VH(box, label, body, img)
+            return VH(box, label, body, img, imgs)
         }
 
         override fun getItemCount() = pages.size
@@ -4449,8 +4538,29 @@ class MainActivity : AppCompatActivity() {
             h.label.setTextColor(fg)
             h.label.text = "— ${position + 1} —"
 
+            // PDF (Refluxo): figuras da página, de cima para baixo, antes do texto
+            val pdfImgs = if (pt.image != null && pt.image.startsWith("/")) pt.image.split('\n') else emptyList()
+            h.imgs.removeAllViews()
+            h.imgs.visibility = if (pdfImgs.isEmpty()) View.GONE else View.VISIBLE
+            for (path in pdfImgs) {
+                val iv = ImageView(h.root.context).apply {
+                    adjustViewBounds = true
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    maxHeight = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+                    tag = path
+                    setOnClickListener {
+                        lastImgTap = SystemClock.uptimeMillis()
+                        showImageViewer(path)
+                    }
+                }
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.bottomMargin = dp(8)
+                h.imgs.addView(iv, lp)
+                loadEpubImage(path) { bmp -> if (iv.tag == path) iv.setImageBitmap(bmp) }
+            }
+
             // EPUB: página com figura
-            val imgName = pt.image
+            val imgName = if (pdfImgs.isEmpty()) pt.image else null
             if (imgName != null) {
                 h.img.visibility = View.VISIBLE
                 h.img.maxHeight = (resources.displayMetrics.heightPixels * (if (docIsComic) 0.95f else 0.85f)).toInt()
