@@ -3140,42 +3140,45 @@ class MainActivity : AppCompatActivity() {
         val pageH = st.pageHeightPt
         val pageW = st.pageWidthPt
         if (gl.size < 20 || pageH <= 0f || pageW <= 0f) return emptyList()
+        // faixas verticais ocupadas por linhas de texto (em pontos)
+        val sizes = gl.map { it.size }.sorted()
+        val med = sizes[sizes.size / 2]
+        val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size) }.sortedBy { it[0] }
+        val bands = ArrayList<FloatArray>()
+        for (a in iv) {
+            val last = bands.lastOrNull()
+            if (last != null && a[0] <= last[1] + 0.6f * med) {
+                if (a[1] > last[1]) last[1] = a[1]
+            } else {
+                bands.add(floatArrayOf(a[0], a[1]))
+            }
+        }
+        // espaços sem texto: no meio da página a partir de 10% da altura; no topo/rodapé só se bem maiores (margem)
+        val gaps = ArrayList<FloatArray>()
+        if (bands.first()[0] > 0.18f * pageH) gaps.add(floatArrayOf(0f, bands.first()[0]))
+        for (k in 0 until bands.size - 1) {
+            val g0 = bands[k][1]
+            val g1 = bands[k + 1][0]
+            if (g1 - g0 >= maxOf(0.10f * pageH, 3.5f * med)) gaps.add(floatArrayOf(g0, g1))
+        }
+        if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
+        if (gaps.isEmpty()) return emptyList() // sem espaços sem texto: nem abre a imagem da página
         val w0 = fi.img.getWidth()
         val h0 = fi.img.getHeight()
         var sub = 1
-        while ((w0 / sub).toLong() * (h0 / sub) > 3_000_000L) sub++
+        while ((w0 / sub).toLong() * (h0 / sub) > 2_000_000L) sub++
         val bmp: Bitmap = (try {
             if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
         } catch (_: Throwable) {
             null
         }) ?: return emptyList()
         val out = ArrayList<String>()
+        val oldPrio = try { android.os.Process.getThreadPriority(android.os.Process.myTid()) } catch (_: Throwable) { 0 }
+        try { android.os.Process.setThreadPriority(4) } catch (_: Throwable) {} // não atrapalha os toques na tela
         try {
             val bw = bmp.width
             val bh = bmp.height
             val sy = bh / pageH
-            // faixas verticais ocupadas por linhas de texto (em pontos)
-            val sizes = gl.map { it.size }.sorted()
-            val med = sizes[sizes.size / 2]
-            val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size) }.sortedBy { it[0] }
-            val bands = ArrayList<FloatArray>()
-            for (a in iv) {
-                val last = bands.lastOrNull()
-                if (last != null && a[0] <= last[1] + 0.6f * med) {
-                    if (a[1] > last[1]) last[1] = a[1]
-                } else {
-                    bands.add(floatArrayOf(a[0], a[1]))
-                }
-            }
-            // espaços sem texto: no meio da página a partir de 10% da altura; no topo/rodapé só se bem maiores (margem)
-            val gaps = ArrayList<FloatArray>()
-            if (bands.first()[0] > 0.18f * pageH) gaps.add(floatArrayOf(0f, bands.first()[0]))
-            for (k in 0 until bands.size - 1) {
-                val g0 = bands[k][1]
-                val g1 = bands[k + 1][0]
-                if (g1 - g0 >= maxOf(0.10f * pageH, 3.5f * med)) gaps.add(floatArrayOf(g0, g1))
-            }
-            if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
             var n = 0
             for (g in gaps) {
                 if (n >= 4) break
@@ -3236,6 +3239,7 @@ class MainActivity : AppCompatActivity() {
             }
         } finally {
             bmp.recycle()
+            try { android.os.Process.setThreadPriority(oldPrio) } catch (_: Throwable) {}
         }
         return out
     }
