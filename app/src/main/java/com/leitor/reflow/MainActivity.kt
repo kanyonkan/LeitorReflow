@@ -550,7 +550,7 @@ class MainActivity : AppCompatActivity() {
     private var keepLayout = false // deste PDF: lembrar o deslizamento (Vertical/Horizontal)
     private var keepNight = false // deste PDF: lembrar Dia/Noite
     private var keepRot = false // deste PDF: lembrar a rotação da tela
-    private var scanFigs = false // deste PDF: detectar figuras em PDF escaneado (experimental)
+    private var scanFigs = true // deste PDF: detectar figuras de PDF escaneado no Refluxo (padrão: Sim)
     private var rotation = 0 // 0 = automática/padrão, 1..3 = 90°, 180°, 270° à direita
     private var barVisible = true
     private var barShownAt = 0L // quando o menu apareceu por último (toque duplo atrasado não deve acionar um botão)
@@ -1255,10 +1255,10 @@ class MainActivity : AppCompatActivity() {
         rotBtn.layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(dp(2), 0, dp(2), 0) }
         row2.addView(layoutBtn)
         row2.addView(centerBtn)
-        row2.addView(rotBtn)
         pageViewBtn = makeBtn("Ver página") { showImageViewer("pdfpage:${currentPage()}") }
         pageViewBtn.visibility = View.GONE
         row2.addView(pageViewBtn)
+        row2.addView(rotBtn)
         row2.addView(settingsBtn)
         val row2Lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1571,7 +1571,7 @@ class MainActivity : AppCompatActivity() {
         for (b in sizeBtns) b.visibility = if (noDoc) View.GONE else View.VISIBLE
         searchBtnRef.visibility = if (noDoc || docIsComic) View.GONE else View.VISIBLE
         swipeBtn.visibility = if (docIsComic && !noDoc) View.VISIBLE else View.GONE
-        pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode) View.VISIBLE else View.GONE
+        pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
         rowTwo.visibility = if (noDoc) View.GONE else View.VISIBLE
         centerBtnRef.visibility = if (reflowMode) View.GONE else View.VISIBLE // só PDF Original, CBZ e CBR
@@ -1820,6 +1820,18 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
         }
+        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Detectar figuras de PDF escaneado no Refluxo", scanFigs) { c ->
+            scanFigs = c
+            prefs.edit().putBoolean(dk("scanFigs"), c).apply()
+            updateLabels() // mostra/esconde o botão "Ver página"
+            // o texto/figuras já extraídos eram de outro modo de detecção: extrai de novo
+            pagesUri = null
+            pagesComplete = false
+            if (reflowMode) {
+                if (pendingPage < 0 && (list.adapter?.itemCount ?: 0) > 0) pendingPage = currentPage()
+                show()
+            }
+        })
         box.addView(row("Lembrar página", rememberPage) { c ->
             rememberPage = c
             prefs.edit().putBoolean(dk("remP"), c).apply()
@@ -1833,18 +1845,7 @@ class MainActivity : AppCompatActivity() {
                 saveCenter() // o zoom lembrado leva junto a centralização atual
             }
         })
-        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Detectar figuras em PDF escaneado (experimental)", scanFigs) { c ->
-            scanFigs = c
-            prefs.edit().putBoolean(dk("scanFigs"), c).apply()
-            // o texto/figuras já extraídos eram de outro modo de detecção: extrai de novo
-            pagesUri = null
-            pagesComplete = false
-            if (reflowMode) {
-                if (pendingPage < 0 && (list.adapter?.itemCount ?: 0) > 0) pendingPage = currentPage()
-                show()
-            }
-        })
-        if (!docIsComic) box.addView(row("Lembrar modo", keepMode) { c ->
+        if (!docIsComic) box.addView(row("Lembrar modo PDF", keepMode) { c ->
             keepMode = c
             prefs.edit().putBoolean(dk("remM"), c).apply()
             if (c) saveDocSettings()
@@ -1865,10 +1866,9 @@ class MainActivity : AppCompatActivity() {
             if (c) saveDocSettings()
         })
         box.addView(TextView(this).apply {
-            text = "Lembrar neste arquivo: Com \"Sim\", ao abrir este arquivo de novo ele volta como você " +
-                "deixou. Com \"Não\", ele começa no padrão: primeira página, zoom x1, texto no tamanho " +
-                "padrão e centralizado, modo Original (nos PDFs), deslizamento na horizontal, rotação 0° e modo Dia. " +
-                "Arquivos novos sempre começam com tudo em \"Não\"."
+            text = "O padrão é \"Sim\" para detecção de figuras de PDF escaneado no modo Refluxo e \"Não\" para os demais itens.\n" +
+                "O aplicativo inicia sempre no padrão, devendo ser configurado para cada novo arquivo aberto. " +
+                "Ao abrir novamente um arquivo, ele volta como foi configurado."
             textSize = 12f
             alpha = 0.7f
             setPadding(0, dp(8), 0, dp(4))
@@ -2688,7 +2688,7 @@ class MainActivity : AppCompatActivity() {
         keepLayout = dp0.getBoolean(dk("remL"), false)
         keepNight = dp0.getBoolean(dk("remN"), false)
         keepRot = dp0.getBoolean(dk("remR"), false)
-        scanFigs = dp0.getBoolean(dk("scanFigs"), false)
+        scanFigs = dp0.getBoolean(dk("scanFigs"), true)
         rotation = if (keepRot) dp0.getInt(dk("rot"), 0).coerceIn(0, 3) else 0
         applyRotation()
         pendingPage = if (rememberPage) dp0.getInt(currentKey, -1) else -1
@@ -3274,6 +3274,25 @@ class MainActivity : AppCompatActivity() {
             val f = File(dir, "p%05d_%d.jpg".format(page, k))
             if (!f.exists() || f.length() == 0L) {
                 try {
+                    // JPEG comum (RGB/cinza, sem máscara): copia os bytes originais, sem decodificar nem recomprimir
+                    val raw: ByteArray? = try {
+                        val cs = fi.img.getColorSpace()?.getName()
+                        if (fi.img.getSuffix() == "jpg" && !fi.img.isStencil() && fi.img.getSoftMask() == null &&
+                            fi.img.getMask() == null && (cs == "DeviceRGB" || cs == "DeviceGray")
+                        ) fi.img.createInputStream(listOf("DCTDecode")).use { it.readBytes() } else null
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (raw != null && raw.size > 200) {
+                        f.writeBytes(raw)
+                        val ob = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(f.path, ob)
+                        if (ob.outWidth > 0 && ob.outHeight > 0) {
+                            out.add(f.path)
+                            continue
+                        }
+                        f.delete() // não abre: segue pelo caminho normal
+                    }
                     val w = fi.img.getWidth()
                     val h = fi.img.getHeight()
                     var sub = 1
