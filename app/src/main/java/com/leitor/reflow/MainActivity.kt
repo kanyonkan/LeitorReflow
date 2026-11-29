@@ -453,6 +453,7 @@ class MainActivity : AppCompatActivity() {
     private var comicNames: List<String> = emptyList() // imagem de cada página do CBZ/CBR
     private lateinit var searchBtnRef: Button
     private lateinit var swipeBtn: Button
+    private lateinit var pageViewBtn: Button // Refluxo de PDF: ver e ampliar a página original
     private lateinit var rowTwo: LinearLayout
     private lateinit var rowOne: LinearLayout
     private lateinit var centerBtnRef: Button
@@ -1254,6 +1255,9 @@ class MainActivity : AppCompatActivity() {
         row2.addView(layoutBtn)
         row2.addView(centerBtn)
         row2.addView(rotBtn)
+        pageViewBtn = makeBtn("Ver página") { showImageViewer("pdfpage:${currentPage()}") }
+        pageViewBtn.visibility = View.GONE
+        row2.addView(pageViewBtn)
         row2.addView(settingsBtn)
         val row2Lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1566,6 +1570,7 @@ class MainActivity : AppCompatActivity() {
         for (b in sizeBtns) b.visibility = if (noDoc) View.GONE else View.VISIBLE
         searchBtnRef.visibility = if (noDoc || docIsComic) View.GONE else View.VISIBLE
         swipeBtn.visibility = if (docIsComic && !noDoc) View.VISIBLE else View.GONE
+        pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode) View.VISIBLE else View.GONE
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
         rowTwo.visibility = if (noDoc) View.GONE else View.VISIBLE
         centerBtnRef.visibility = if (reflowMode) View.GONE else View.VISIBLE // só PDF Original, CBZ e CBR
@@ -4420,15 +4425,16 @@ class MainActivity : AppCompatActivity() {
 
     /** Toque numa figura do EPUB: abre a figura em tela cheia, com zoom por pinça, arrasto, toque duplo e botões. */
     private fun showImageViewer(name: String) {
+        val isPage = name.startsWith("pdfpage:") // página inteira do PDF, desenhada na hora
         val isFile = name.startsWith("/") // figura de PDF: arquivo no cache
         val zip = epubZip
-        if (!isFile && zip == null) return
+        if (!isFile && !isPage && zip == null) return
         val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val zv = ZoomImageView(this)
         frame.addView(zv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val wait = TextView(this).apply {
-            text = "Carregando figura…"
+            text = if (isPage) "Carregando página…" else "Carregando figura…"
             setTextColor(Color.WHITE)
         }
         frame.addView(wait, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -4453,6 +4459,7 @@ class MainActivity : AppCompatActivity() {
         try {
             imgExec.execute {
                 val bmp = try {
+                    if (isPage) renderPdfPage(name.substring(8).toIntOrNull() ?: 0) else {
                     val e = if (isFile) null else (zip!!.getEntry(name) ?: throw IllegalStateException())
                     val open: () -> java.io.InputStream = {
                         if (isFile) java.io.FileInputStream(name) else zip!!.getInputStream(e)
@@ -4464,6 +4471,7 @@ class MainActivity : AppCompatActivity() {
                         (o.outWidth / sample).toLong() * (o.outHeight / sample) > 12_000_000L) sample *= 2
                     val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
                     open().use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+                    }
                 } catch (_: Throwable) {
                     null
                 }
@@ -4477,6 +4485,38 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } catch (_: Throwable) {
+        }
+    }
+
+    /** Desenha uma página inteira do PDF (0 = primeira) em alta resolução, para ampliar no visualizador. */
+    private fun renderPdfPage(idx: Int): Bitmap? {
+        val uri = currentUri ?: return null
+        val pfd = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Throwable) { null } ?: return null
+        var r: PdfRenderer? = null
+        try {
+            r = PdfRenderer(pfd)
+            if (idx < 0 || idx >= r.pageCount) return null
+            val p = r.openPage(idx)
+            try {
+                if (p.width <= 0 || p.height <= 0) return null
+                var w = 2400
+                var h = (w.toLong() * p.height / p.width).toInt()
+                while (w.toLong() * h > 16_000_000L) {
+                    w = w * 9 / 10
+                    h = (w.toLong() * p.height / p.width).toInt()
+                }
+                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                b.eraseColor(Color.WHITE)
+                p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                return b
+            } finally {
+                p.close()
+            }
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            try { r?.close() } catch (_: Throwable) {}
+            try { pfd.close() } catch (_: Throwable) {}
         }
     }
 
