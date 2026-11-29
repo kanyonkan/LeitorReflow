@@ -1997,9 +1997,8 @@ class MainActivity : AppCompatActivity() {
         val bg = if (night) Color.parseColor("#121212") else Color.parseColor("#FAF8F3")
         val gap = if (night) Color.parseColor("#0A0A0A") else Color.parseColor("#C9C5B9")
         val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
-        // no Refluxo o fundo da barra é opaco e contrastante: as frestas entre os botões formam linhas nítidas
-        val barBg = if (reflowMode) (if (night) Color.parseColor("#000000") else Color.parseColor("#FFFFFF"))
-        else if (night) Color.parseColor("#F01E1E1E") else Color.parseColor("#F0E9E5DA")
+        // nos dois modos o fundo da barra é opaco e contrastante: as frestas entre os botões formam linhas nítidas
+        val barBg = if (night) Color.parseColor("#000000") else Color.parseColor("#FFFFFF")
         root.setBackgroundColor(bg)
         hScroll.setBackgroundColor(if (reflowMode) bg else gap)
         list.setBackgroundColor(if (reflowMode) bg else gap)
