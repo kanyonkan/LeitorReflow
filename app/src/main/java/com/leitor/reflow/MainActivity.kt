@@ -694,6 +694,7 @@ class MainActivity : AppCompatActivity() {
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 // dois toques rápidos no centro: PDF alterna entre Original e Refluxo; demais formatos sobem o zoom
                 if (currentUri == null || overOverlay(e)) return false
+                if (SystemClock.uptimeMillis() - lastLinkTap < 700) return false
                 val w = root.width
                 val h = root.height
                 if (e.x > w * 0.25f && e.x < w * 0.75f && e.y > h * TAP_TOP && e.y < h * TAP_BOTTOM) {
@@ -784,8 +785,22 @@ class MainActivity : AppCompatActivity() {
         }).also { it.isQuickScaleEnabled = false }
     }
 
+    /** Há alguma palavra/trecho do texto marcado (seleção do Android)? */
+    private fun anyTextSelection(v: View = list): Boolean {
+        if (v is LinkTextView) return v.hasSelection()
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) if (anyTextSelection(v.getChildAt(i))) return true
+        }
+        return false
+    }
+
+    private var selGesture = false // o gesto atual começou com texto marcado
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
+            selGesture = anyTextSelection()
+            if (selGesture) lastLinkTap = SystemClock.uptimeMillis()
             cancelComicFling()
             pinchedRecently = false
             canPanRightAtDown = hScroll.canScrollHorizontally(1)
@@ -846,6 +861,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP && (selGesture || anyTextSelection())) {
+            // tocar e segurar para marcar uma palavra (ou tocar para desmarcar): não troca a página
+            lastLinkTap = SystemClock.uptimeMillis()
+        }
         if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
             dragAcc != 0 && list.layoutManager != null
         ) {
