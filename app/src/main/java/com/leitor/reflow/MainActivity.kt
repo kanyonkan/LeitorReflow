@@ -270,6 +270,15 @@ class LinkTextView(context: Context) : TextView(context) {
 
     var onLongPressNoSelection: (() -> Unit)? = null
 
+    /** Tira a marcação do texto (e a barra de copiar). */
+    fun clearMarking() {
+        val t = text
+        if (t is android.text.Spannable) android.text.Selection.removeSelection(t)
+        clearFocus()
+        setTextIsSelectable(false)
+        setTextIsSelectable(true)
+    }
+
     private val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val l = layout ?: return false
@@ -796,11 +805,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var selGesture = false // o gesto atual começou com texto marcado
+    private var selDownX = 0f
+    private var selDownY = 0f
+
+    /** Desfaz a marcação de texto (Refluxo/EPUB/DOCX) em qualquer lugar da lista. */
+    private fun clearTextMarking(v: View = list) {
+        if (v is LinkTextView) {
+            if (v.hasSelection()) v.clearMarking()
+            return
+        }
+        if (v is ViewGroup) for (i in 0 until v.childCount) clearTextMarking(v.getChildAt(i))
+    }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
             selGesture = anyTextSelection()
+            selDownX = ev.x
+            selDownY = ev.y
             if (selGesture) lastLinkTap = SystemClock.uptimeMillis()
             cancelComicFling()
             pinchedRecently = false
@@ -867,6 +889,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP && selGesture && !overOverlay(ev) &&
+            ev.eventTime - ev.downTime < 400 &&
+            abs(ev.x - selDownX) < dp(12) && abs(ev.y - selDownY) < dp(12)
+        ) {
+            // toque simples com texto marcado: desfaz a marcação mesmo onde não há texto (o TextView só desfaz sobre o próprio texto)
+            clearTextMarking()
+            if (selA >= 0) clearSelection()
+        }
         if (ev.actionMasked == MotionEvent.ACTION_UP && (selGesture || anyTextSelection())) {
             // tocar e segurar para marcar uma palavra (ou tocar para desmarcar): não troca a página
             lastLinkTap = SystemClock.uptimeMillis()
