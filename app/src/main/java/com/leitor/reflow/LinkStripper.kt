@@ -57,13 +57,16 @@ class LinkStripper : PDFTextStripper() {
     /** Se ligado, [extractPageText] também anota as figuras da página em [foundImages]. */
     var captureImages = false
     val foundImages = ArrayList<FoundImage>()
+    val doSeen = ArrayList<String>() // teste: tipos dos objetos desenhados (operador Do) na página
     var pageAreaPt = 0f // área da página (pontos²), calculada em extractPageText
 
     override fun processOperator(operator: Operator, operands: MutableList<COSBase>) {
+        if (captureImages && collect && (operator.getName() == "BI" || operator.getName() == "EI")) doSeen.add("inline:" + operator.getName())
         if (captureImages && collect && operator.getName() == "Do" && operands.isNotEmpty()) {
             try {
                 val nm = operands[0] as? COSName
                 val xo = if (nm != null) getResources().getXObject(nm) else null
+                doSeen.add(if (xo == null) "nulo" else xo.javaClass.simpleName)
                 if (xo is PDImageXObject) {
                     val m = getGraphicsState().getCurrentTransformationMatrix()
                     foundImages.add(FoundImage(xo, abs(m.getScalingFactorX()), abs(m.getScalingFactorY()), m.getTranslateY()))
@@ -126,6 +129,7 @@ class LinkStripper : PDFTextStripper() {
         setEndPage(page1)
         glyphs.clear()
         foundImages.clear()
+        doSeen.clear()
         pageAreaPt = try {
             pageW * doc.getPage(page1 - 1).getMediaBox().getHeight()
         } catch (_: Throwable) {
