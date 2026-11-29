@@ -866,6 +866,11 @@ class MainActivity : AppCompatActivity() {
             }
             return true
         }
+        // tocar e segurar marca uma palavra durante o toque: ao soltar, o detector de toque confirma o "toque simples"
+        // na hora, então o bloqueio precisa estar valendo ANTES de ele ver o ACTION_UP
+        if (ev.actionMasked == MotionEvent.ACTION_UP && (selGesture || anyTextSelection())) {
+            lastLinkTap = SystemClock.uptimeMillis()
+        }
         tapDetector.onTouchEvent(ev)
         val zoomedBook = isBook && !reflowMode && zoom > 1f && !(swipeLock && docIsComic)
         if (zoomedBook) {
