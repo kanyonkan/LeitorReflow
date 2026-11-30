@@ -65,9 +65,9 @@ class LinkStripper : PDFTextStripper() {
     /** Caracteres da última página lida (posição na página, para achar espaços sem texto). */
     fun pageGlyphs(): List<Glyph> = glyphs
 
-    override fun processOperator(operator: Operator, operands: MutableList<COSBase>) {
+    override fun processOperator(operator: Operator, operands: MutableList<COSBase>?) {
         if (captureImages && collect && (operator.getName() == "BI" || operator.getName() == "EI")) doSeen.add("inline:" + operator.getName())
-        if (captureImages && collect && operator.getName() == "Do" && operands.isNotEmpty()) {
+        if (captureImages && collect && operator.getName() == "Do" && operands != null && operands.isNotEmpty()) {
             try {
                 val nm = operands[0] as? COSName
                 val xo = if (nm != null) getResources().getXObject(nm) else null
