@@ -141,6 +141,22 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     }
 }
 
+/** REGISTRO DE TESTE TEMPORÁRIO (versão de teste): anota os gestos de troca de página. */
+object Dbg {
+    private val sb = StringBuilder()
+    private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+    @Volatile var on = false
+
+    @Synchronized fun log(m: String) {
+        if (!on) return
+        sb.append(fmt.format(java.util.Date())).append(' ').append(m).append('\n')
+        if (sb.length > 120000) sb.delete(0, sb.length - 90000)
+    }
+
+    @Synchronized fun text(): String = sb.toString()
+    @Synchronized fun clear() = sb.setLength(0)
+}
+
 /** LinearLayoutManager que permite travar a rolagem lateral feita com o dedo. */
 class PagerLayoutManager(context: Context, orientation: Int) :
     LinearLayoutManager(context, orientation, false) {
@@ -534,6 +550,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
     private var currentUri: Uri? = null
     private var currentKey = ""
     private var currentName = ""
+    private var currentExt = ""
     private var pendingPage = -1
     private val backStack = ArrayList<Int>()
     private var lastLinkTap = 0L
@@ -572,20 +589,38 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
     // posição horizontal da página ao encostar o dedo e página a virar ao soltar (deslize rápido)
     private var downScrollX = 0
     private var turnAfterUp = 0
-    private var dragTopZone = false // o gesto começou nos 2/3 superiores da tela
+    private var downY = 0f
+    private var lastTouchY = 0f
+    private var turnBase = -1 // página dominante na tela quando o gesto começou
+
+    /** Zona do gesto: vale o ponto médio entre onde o dedo encostou e onde está (um deslize para cima começa mais embaixo). */
+    private val dragTopZone: Boolean
+        get() = (downY + lastTouchY) / 2f < root.height * 2f / 3f
+
+    private fun dominantPos(): Int {
+        val n = list.adapter?.itemCount ?: 0
+        if (n == 0 || list.layoutManager == null) return -1
+        val first = lm().findFirstVisibleItemPosition()
+        if (first < 0) return -1
+        val v = lm().findViewByPosition(first) ?: return first
+        val shown = if (isBook) v.right else v.bottom
+        val size = if (isBook) list.width else list.height
+        return (if (shown < size * 0.5f) first + 1 else first).coerceIn(0, n - 1)
+    }
 
     /** Nos 2/3 superiores, qualquer arrasto troca exatamente uma página (Refluxo; Original sem zoom). */
     private fun oneTurnRule(): Boolean =
         dragTopZone && !scaling && !pinchedRecently && !selGesture && !selDragging &&
             !(swipeLock && docIsComic) && (reflowMode || zoom <= 1f) && originPos >= 0 &&
-            list.layoutManager != null && (list.adapter?.itemCount ?: 0) > 0
+            list.layoutManager != null && (list.adapter?.itemCount ?: 0) > 0 && turnBase >= 0
 
     /** Vai para a página seguinte (+1) ou anterior (-1) à página em que o arrasto começou, alinhada. */
     private fun swipeTurn(dir: Int) {
         val count = list.adapter?.itemCount ?: 0
-        val t = (originPos + dir).coerceIn(0, count - 1)
+        val t = (turnBase + dir).coerceIn(0, count - 1)
+        Dbg.log("swipeTurn dir=$dir base=$turnBase origin=$originPos destino=$t de $count (horizontal=$isBook refluxo=$reflowMode)")
         list.stopScroll()
-        if (t == originPos) {
+        if (t == turnBase) {
             snapToNearestPage()
             return
         }
@@ -895,6 +930,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        lastTouchY = ev.y
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
             selGesture = anyTextSelection()
@@ -910,7 +946,9 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
             overAcc = 0f
             overLastX = ev.x
             overInvalid = false
-            dragTopZone = ev.y < root.height * 2f / 3f
+            downY = ev.y
+            turnBase = dominantPos()
+            Dbg.log("DOWN y=${ev.y.toInt()}/${root.height} base=$turnBase origin=$originPos zoom=$zoom refluxo=$reflowMode horizontal=$isBook")
             snapAfterFling = false // tocar na tela interrompe a corrida: sem encaixe
             alignTarget = -1
             glideSeq++ // e cancela as conferências de chegada de um salto em andamento
@@ -993,6 +1031,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
             lastLinkTap = SystemClock.uptimeMillis()
         }
         if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && dragAcc != 0 && oneTurnRule()) {
+            Dbg.log("UP lento dragAcc=$dragAcc base=$turnBase")
             // 2/3 superiores, arrasto lento: troca só uma página (se andou um mínimo)
             if (abs(dragAcc) >= dp(24)) swipeTurn(if (dragAcc > 0) 1 else -1) else snapToNearestPage()
         } else if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
@@ -1135,6 +1174,18 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
     private fun flingStrip(v: Float) {
         if (abs(v) < 300f) {
             snapStrip()
+            return
+        }
+        Dbg.log("flingStrip v=$v topo=$dragTopZone inicio=$stripStartPage")
+        if (dragTopZone && stripStartPage >= 0 && !selGesture) {
+            // 2/3 superiores: o deslize rápido leva só à página vizinha
+            val n = list.adapter?.itemCount ?: 0
+            val l = list.width.toFloat()
+            val w = hScroll.width.toFloat()
+            val maxS = (n * l - w).coerceAtLeast(0f)
+            val pg = (stripStartPage + (if (v > 0) 1 else -1)).coerceIn(0, n - 1)
+            val to = (pg * l).coerceIn(0f, maxS)
+            runStripAnim(stripS, to, 260L, android.view.animation.DecelerateInterpolator(2f)) { snapStrip() }
             return
         }
         val dist = v * VERTICAL_FLING_SECONDS
@@ -1335,6 +1386,28 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         row2Lp.topMargin = dp(2)
         bar.addView(row2, row2Lp)
         rowTwo = row2
+
+        // --- VERSÃO DE TESTE: registro de gestos (toque = copiar, segurar = limpar) ---
+        val dbgBtn = makeBtn("Registro (teste): toque = copiar, segurar = limpar") {
+            val head = "LeitorReflow registro de teste | ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE}\n"
+            val txt = head + Dbg.text()
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("registro", txt))
+            Toast.makeText(this, "Registro copiado (${txt.count { it == '\n' }} linhas). Cole no chat.", Toast.LENGTH_LONG).show()
+        }
+        dbgBtn.setOnLongClickListener {
+            Dbg.clear()
+            Toast.makeText(this, "Registro limpo.", Toast.LENGTH_SHORT).show()
+            true
+        }
+        Dbg.on = true
+        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row3.addView(dbgBtn)
+        val row3Lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        row3Lp.topMargin = dp(2)
+        bar.addView(row3, row3Lp)
 
         status = TextView(this).apply {
             text = "Toque em Abrir e escolha um PDF, DOC, DOCX, EPUB, CBZ, CBR ou CB7."
@@ -2099,6 +2172,14 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         list.onFlingListener = object : RecyclerView.OnFlingListener() {
             override fun onFling(velocityX: Int, velocityY: Int): Boolean {
                 if (scaling || pinchedRecently || selDragging) return true
+                Dbg.log("onFling vx=$velocityX vy=$velocityY dragAcc=$dragAcc topo=$dragTopZone regra=${oneTurnRule()} zoom=$zoom")
+                // Original/quadrinhos verticais COM zoom: nos 2/3 superiores o deslize rápido troca só uma página
+                if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
+                    flingSeen = true
+                    list.stopScroll()
+                    comicStepVertical(if (velocityY > 0) 1 else -1, list.adapter?.itemCount ?: 0)
+                    return true
+                }
                 if (swipeLock && docIsComic) {
                     // trava ligada: o deslize rápido leva a página até a borda, sem passar para outra
                     if (!isBook) {
@@ -2263,11 +2344,24 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
             "x" + String.format(java.util.Locale.US, "%.2f", level).trimEnd('0').trimEnd('.') + " "
         } else ""
         val line1 = "${zoomTxt}Página $p de $n"
-        if (currentName.isBlank()) {
+        val extTxt = when {
+            docIsComic -> currentExt.ifEmpty { "cbz" }
+            docIsEpub -> "epub"
+            docIsDoc -> "doc"
+            docIsDocx -> "docx"
+            else -> currentExt.ifEmpty { "pdf" }
+        }
+        val shownName = if (currentName.isBlank()) "" else {
+            val maxLen = 30
+            val tail = ".$extTxt"
+            if (currentName.length + tail.length <= maxLen) currentName + tail
+            else currentName.take((maxLen - tail.length - 1).coerceAtLeast(4)).trimEnd() + "…" + tail
+        }
+        if (shownName.isEmpty()) {
             pageIndicator.text = line1
         } else {
             // nome do arquivo em letras menores, abaixo do número da página
-            val ss = SpannableString("$line1\n$currentName")
+            val ss = SpannableString("$line1\n$shownName")
             ss.setSpan(
                 android.text.style.RelativeSizeSpan(0.8f), line1.length + 1, ss.length,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -2702,7 +2796,9 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         docIsDoc = mime == "application/msword" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".doc")
         if (docIsDoc) docIsDocx = true
-        currentName = (name ?: uri.lastPathSegment ?: "").replace(Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$"), "")
+        val rawName = name ?: uri.lastPathSegment ?: ""
+        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
+        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$"), "")
         // o nome do PDF aparece na lista de apps recentes, para distinguir as janelas
         try { setTaskDescription(android.app.ActivityManager.TaskDescription(currentName)) } catch (_: Throwable) {}
         return "pg_" + (name ?: uri.toString()) + "|" + size
