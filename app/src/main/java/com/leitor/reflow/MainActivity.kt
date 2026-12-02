@@ -661,6 +661,7 @@ class MainActivity : AppCompatActivity() {
                 // um link acabou de ser tocado: não alterna a barra
                 if (SystemClock.uptimeMillis() - lastLinkTap < 700) return false
                 if (SystemClock.uptimeMillis() - lastImgTap < 700) return false // toque numa figura abre o visualizador
+                if (SystemClock.uptimeMillis() - tripleAt < 700 || tripleArmed) return false // 3º toque já trocou o modo
                 if (overOverlay(e)) return false
                 val w = root.width
                 val h = root.height
@@ -709,8 +710,17 @@ class MainActivity : AppCompatActivity() {
                 val w = root.width
                 val h = root.height
                 if (e.x > w * 0.25f && e.x < w * 0.75f && e.y > h * TAP_TOP && e.y < h * TAP_BOTTOM) {
-                    // formatos sem modo Original/Refluxo (quadrinhos, EPUB, DOC, DOCX): dois toques aumentam o zoom um nível
-                    if (docIsComic || docIsEpub || docIsDocx) changeSize(+1) else toggleMode()
+                    // dois toques aumentam o zoom um nível em todos os formatos; no PDF espera-se um possível
+                    // terceiro toque (que troca Original/Refluxo) antes de aplicar o zoom
+                    if (isPdfDoc()) {
+                        cancelDblZoom()
+                        val r = Runnable { dblZoomPending = null; changeSize(+1) }
+                        dblZoomPending = r
+                        dblTime = SystemClock.uptimeMillis()
+                        root.postDelayed(r, TRIPLE_WINDOW)
+                    } else {
+                        changeSize(+1)
+                    }
                     return true
                 }
                 return false
@@ -739,6 +749,20 @@ class MainActivity : AppCompatActivity() {
 
     private var lastEdgeDir = 0
     private var lastEdgeTime = 0L
+
+    private fun isPdfDoc() = currentUri != null && !docIsComic && !docIsEpub && !docIsDocx && !docIsDoc
+
+    // três toques rápidos no centro (só PDF): alterna Original/Refluxo
+    private val TRIPLE_WINDOW = 380L
+    private var dblZoomPending: Runnable? = null
+    private var dblTime = 0L
+    private var tripleArmed = false
+    private var tripleAt = 0L
+
+    private fun cancelDblZoom() {
+        dblZoomPending?.let { root.removeCallbacks(it) }
+        dblZoomPending = null
+    }
 
     /** +1 toque na borda direita, -1 na esquerda (faixa vertical válida), 0 fora delas. */
     private fun edgeDir(x: Float, y: Float): Int {
@@ -874,6 +898,19 @@ class MainActivity : AppCompatActivity() {
         // na hora, então o bloqueio precisa estar valendo ANTES de ele ver o ACTION_UP
         if (ev.actionMasked == MotionEvent.ACTION_UP && (selGesture || anyTextSelection())) {
             lastLinkTap = SystemClock.uptimeMillis()
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            tripleArmed = false
+            if (dblZoomPending != null && SystemClock.uptimeMillis() - dblTime < TRIPLE_WINDOW && isPdfDoc() && !overOverlay(ev)) {
+                cancelDblZoom() // terceiro toque: não aplica o zoom dos dois toques
+                tripleArmed = true
+            }
+        } else if (ev.actionMasked == MotionEvent.ACTION_UP && tripleArmed) {
+            tripleArmed = false
+            tripleAt = SystemClock.uptimeMillis()
+            root.post { toggleMode() }
+        } else if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            tripleArmed = false
         }
         tapDetector.onTouchEvent(ev)
         val zoomedBook = isBook && !reflowMode && zoom > 1f && !(swipeLock && docIsComic)
