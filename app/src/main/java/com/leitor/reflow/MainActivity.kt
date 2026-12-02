@@ -404,7 +404,9 @@ class MainActivity : AppCompatActivity() {
         // vertical: o deslize corre (velocidade em px/s x este tempo) px e desacelera; maior = corre mais longe
         const val VERTICAL_FLING_SECONDS = 0.8f
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
-        val INSTRUCTIONS = """Toques no centro da tela:
+        val INSTRUCTIONS = """Arquivos suportados: PDF, EPUB, DOCX, DOC, CBZ, CBR, CB7
+
+Toques no centro da tela:
 1 toque: exibe/oculta menu superior e botão de página (embaixo).
 2 toques: incrementa zoom um nível.
 3 toques (PDF): troca o modo de exibição (Original/Refluxo).
@@ -421,9 +423,7 @@ Troca página (avança ou recua conforme o lado).
 
 Arrasto com o dedo:
 Nos 2/3 superiores da tela: troca página (avança ou recua conforme o sentido).
-No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido).
-
-Abrir: 1 toque abre os arquivos; 2 toques mostram estas instruções (1 toque no botão Abrir as fecha)."""
+No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 0.92f
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -1624,7 +1624,7 @@ Abrir: 1 toque abre os arquivos; 2 toques mostram estas instruções (1 toque no
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
         rowTwo.visibility = if (noDoc) View.GONE else View.VISIBLE
         centerBtnRef.visibility = if (reflowMode) View.GONE else View.VISIBLE // só PDF Original, CBZ e CBR
-        openBtn.text = if (noDoc) "Toque aqui para Abrir: PDF, EPUB, DOCX, DOC, CBZ, CBR, CB7" else "Abrir"
+        openBtn.text = if (noDoc) "Toque aqui para abrir documentos. Toque duplo: instruções" else "Abrir"
         openBtn.maxLines = if (noDoc) 2 else 1
         openBtn.minHeight = openBtnMinH
         openBtn.minimumHeight = openBtnMinH
@@ -2116,7 +2116,7 @@ Abrir: 1 toque abre os arquivos; 2 toques mostram estas instruções (1 toque no
                 if (oneTurnRule()) {
                     // 2/3 superiores: o deslize rápido troca só uma página
                     val v1 = if (isBook) velocityX else velocityY
-                    if (abs(dragAcc) >= dp(20)) swipeTurn(if (v1 > 0) -1 else 1) else snapToNearestPage()
+                    swipeTurn(if (v1 > 0) 1 else -1) // velocidade positiva = rumo à página seguinte
                     return true
                 }
                 // movimento curto não troca de página: o deslize rápido só vale se o dedo andou o bastante
