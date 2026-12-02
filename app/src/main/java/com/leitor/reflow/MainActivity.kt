@@ -404,6 +404,26 @@ class MainActivity : AppCompatActivity() {
         // vertical: o deslize corre (velocidade em px/s x este tempo) px e desacelera; maior = corre mais longe
         const val VERTICAL_FLING_SECONDS = 0.8f
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
+        val INSTRUCTIONS = """Toques no centro da tela:
+1 toque: exibe/oculta menu superior e botão de página (embaixo).
+2 toques: incrementa zoom um nível.
+3 toques (PDF): troca o modo de exibição (Original/Refluxo).
+
+Botão de página: permite pular para uma página desejada. O botão de retorno do Android leva de volta à página de partida.
+
+Zoom:
+Movimento de pinça: zoom+ e zoom-.
+Botões A+ e A-: zoom+ e zoom-.
+2 toques: zoom+.
+
+Toques nas laterais (somente toque simples):
+Troca página (avança ou recua conforme o lado).
+
+Arrasto com o dedo:
+Nos 2/3 superiores da tela: troca página (avança ou recua conforme o sentido).
+No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido).
+
+Abrir: 1 toque abre os arquivos; 2 toques mostram estas instruções (1 toque no botão Abrir as fecha)."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 0.92f
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -552,6 +572,37 @@ class MainActivity : AppCompatActivity() {
     // posição horizontal da página ao encostar o dedo e página a virar ao soltar (deslize rápido)
     private var downScrollX = 0
     private var turnAfterUp = 0
+    private var dragTopZone = false // o gesto começou nos 2/3 superiores da tela
+
+    /** Nos 2/3 superiores, qualquer arrasto troca exatamente uma página (Refluxo; Original sem zoom). */
+    private fun oneTurnRule(): Boolean =
+        dragTopZone && !scaling && !pinchedRecently && !selGesture && !selDragging &&
+            !(swipeLock && docIsComic) && (reflowMode || zoom <= 1f) && originPos >= 0 &&
+            list.layoutManager != null && (list.adapter?.itemCount ?: 0) > 0
+
+    /** Vai para a página seguinte (+1) ou anterior (-1) à página em que o arrasto começou, alinhada. */
+    private fun swipeTurn(dir: Int) {
+        val count = list.adapter?.itemCount ?: 0
+        val t = (originPos + dir).coerceIn(0, count - 1)
+        list.stopScroll()
+        if (t == originPos) {
+            snapToNearestPage()
+            return
+        }
+        if (!isBook) {
+            if (reflowMode && !pagesComplete) {
+                glideToPage(t)
+                return
+            }
+            val tv = lm().findViewByPosition(t)
+            if (tv != null) slideBy(0, tv.top - pageTopY(), t, false) else turnTo(t)
+            return
+        }
+        val first = lm().findFirstVisibleItemPosition()
+        val v0 = lm().findViewByPosition(first)
+        if (v0 != null) slideBy(v0.left + (t - first) * list.width, 0, t, true) else turnTo(t)
+        if (reflowMode) hScroll.scrollTo(0, 0)
+    }
     private var snapAfterFling = false
     private var dragAcc = 0 // quanto o dedo arrastou a lista neste gesto (sentido das páginas)
     private var flingSeen = false
@@ -737,7 +788,7 @@ class MainActivity : AppCompatActivity() {
     /** O toque caiu sobre o menu, o número da página ou a barra de seleção: não é toque na página. */
     private fun overOverlay(e: MotionEvent): Boolean {
         val loc = IntArray(2)
-        for (v in listOf<View>(bar, pageIndicator, loadIndicator, selBar)) {
+        for (v in listOfNotNull<View>(bar, pageIndicator, loadIndicator, selBar, instrPanel)) {
             if (v.visibility != View.VISIBLE || v.width == 0) continue
             v.getLocationOnScreen(loc)
             if (e.rawX >= loc[0] && e.rawX <= loc[0] + v.width &&
@@ -859,6 +910,7 @@ class MainActivity : AppCompatActivity() {
             overAcc = 0f
             overLastX = ev.x
             overInvalid = false
+            dragTopZone = ev.y < root.height * 2f / 3f
             snapAfterFling = false // tocar na tela interrompe a corrida: sem encaixe
             alignTarget = -1
             glideSeq++ // e cancela as conferências de chegada de um salto em andamento
@@ -940,7 +992,10 @@ class MainActivity : AppCompatActivity() {
             // tocar e segurar para marcar uma palavra (ou tocar para desmarcar): não troca a página
             lastLinkTap = SystemClock.uptimeMillis()
         }
-        if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
+        if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && dragAcc != 0 && oneTurnRule()) {
+            // 2/3 superiores, arrasto lento: troca só uma página (se andou um mínimo)
+            if (abs(dragAcc) >= dp(24)) swipeTurn(if (dragAcc > 0) 1 else -1) else snapToNearestPage()
+        } else if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
             dragAcc != 0 && list.layoutManager != null
         ) {
             // soltou o dedo devagar (sem deslize rápido): só vira a página se arrastou o bastante
@@ -1226,14 +1281,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        openBtn = makeBtn("Abrir") { picker.launch(
-                arrayOf(
-                    "application/pdf", "application/epub+zip", "application/msword",
-                    "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "application/octet-stream"
-                )
-            ) }
+        openBtn = makeBtn("Abrir") { onOpenClick() }
         row1.addView(openBtn)
         openBtnMinH = openBtn.minHeight
         modeBtn = makeBtn("") { toggleMode() }
@@ -1401,7 +1449,9 @@ class MainActivity : AppCompatActivity() {
         // "Voltar" desfaz o salto de um link interno (volta para onde você estava)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (backStack.isNotEmpty()) {
+                if (instrPanel != null) {
+                    hideInstructions()
+                } else if (backStack.isNotEmpty()) {
                     val pos = backStack.removeAt(backStack.size - 1)
                     if (reflowMode && !pagesComplete) {
                         // durante o processamento do Refluxo, a mesma rolagem rápida do salto de ida
@@ -1595,7 +1645,75 @@ class MainActivity : AppCompatActivity() {
         layoutBtn.text = if (isBook) "Páginas: Vertical" else "Páginas: Horizontal" // mostra para onde o toque leva
     }
 
+    private fun launchPicker() {
+        picker.launch(
+            arrayOf(
+                "application/pdf", "application/epub+zip", "application/msword",
+                "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/octet-stream"
+            )
+        )
+    }
+
+    private var instrPanel: ScrollView? = null
+    private var openClickPending: Runnable? = null
+
+    /** Um toque em Abrir: gerenciador de arquivos (ou fecha as instruções); dois toques rápidos: instruções. */
+    private fun onOpenClick() {
+        if (instrPanel != null) {
+            hideInstructions()
+            return
+        }
+        val p = openClickPending
+        if (p != null) {
+            openBtn.removeCallbacks(p)
+            openClickPending = null
+            showInstructions()
+            return
+        }
+        val r = Runnable {
+            openClickPending = null
+            launchPicker()
+        }
+        openClickPending = r
+        openBtn.postDelayed(r, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+    }
+
+    private fun hideInstructions() {
+        instrPanel?.let { root.removeView(it) }
+        instrPanel = null
+    }
+
+    private fun showInstructions() {
+        hideInstructions()
+        if (!barVisible) toggleBar()
+        val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
+        val bg = if (night) Color.parseColor("#1E1E1E") else Color.parseColor("#FAF8F3")
+        val maxH = (resources.displayMetrics.heightPixels * 0.7f).toInt()
+        val sv = object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+            }
+        }
+        sv.setBackgroundColor(bg)
+        sv.isClickable = true // consome os toques: não passam para a página
+        sv.addView(TextView(this).apply {
+            text = INSTRUCTIONS
+            textSize = 14f
+            setTextColor(fg)
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        })
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+        )
+        lp.topMargin = bar.bottom
+        root.addView(sv, lp)
+        instrPanel = sv
+    }
+
     private fun toggleBar() {
+        if (barVisible) hideInstructions()
         barVisible = !barVisible
         if (barVisible) barShownAt = SystemClock.uptimeMillis()
         bar.visibility = if (barVisible) View.VISIBLE else View.GONE
@@ -1995,6 +2113,12 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 flingSeen = true
+                if (oneTurnRule()) {
+                    // 2/3 superiores: o deslize rápido troca só uma página
+                    val v1 = if (isBook) velocityX else velocityY
+                    if (abs(dragAcc) >= dp(20)) swipeTurn(if (v1 > 0) -1 else 1) else snapToNearestPage()
+                    return true
+                }
                 // movimento curto não troca de página: o deslize rápido só vale se o dedo andou o bastante
                 if (!(isBook && !reflowMode && zoom > 1f) && abs(dragAcc) < swipeNeeded()) {
                     list.stopScroll()
