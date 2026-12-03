@@ -438,8 +438,8 @@ Toques nas laterais (somente toque simples):
 Troca página (avança ou recua conforme o lado).
 
 Arrasto com o dedo:
-Nos 2/3 superiores da tela: troca página (avança ou recua conforme o sentido).
-No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
+Nos 4/5 superiores da tela: troca página (avança ou recua conforme o sentido).
+No 1/5 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 0.92f
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -593,9 +593,9 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
     private var lastTouchY = 0f
     private var turnBase = -1 // página dominante na tela quando o gesto começou
 
-    /** Zona do gesto: vale o ponto médio entre onde o dedo encostou e onde está (um deslize para cima começa mais embaixo). */
+    /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/5), o deslize corre várias páginas; senão troca uma só. */
     private val dragTopZone: Boolean
-        get() = (downY + lastTouchY) / 2f < root.height * 2f / 3f
+        get() = downY < root.height * 4f / 5f && lastTouchY < root.height * 4f / 5f
 
     private fun dominantPos(): Int {
         val n = list.adapter?.itemCount ?: 0
@@ -608,7 +608,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         return (if (shown < size * 0.5f) first + 1 else first).coerceIn(0, n - 1)
     }
 
-    /** Nos 2/3 superiores, qualquer arrasto troca exatamente uma página (Refluxo; Original sem zoom). */
+    /** Nos 4/5 superiores, qualquer arrasto troca exatamente uma página (Refluxo; Original sem zoom). */
     private fun oneTurnRule(): Boolean =
         dragTopZone && !scaling && !pinchedRecently && !selGesture && !selDragging &&
             !(swipeLock && docIsComic) && (reflowMode || zoom <= 1f) && originPos >= 0 &&
@@ -616,7 +616,17 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
 
     /** Vai para a página seguinte (+1) ou anterior (-1) à página em que o arrasto começou, alinhada. */
     private fun swipeTurn(dir: Int) {
+        try {
+            swipeTurnImpl(dir)
+        } catch (e: Throwable) {
+            Dbg.log("swipeTurn erro: ${e.javaClass.simpleName}: ${e.message}")
+            try { snapToNearestPage() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun swipeTurnImpl(dir: Int) {
         val count = list.adapter?.itemCount ?: 0
+        if (count <= 0) return
         val t = (turnBase + dir).coerceIn(0, count - 1)
         Dbg.log("swipeTurn dir=$dir base=$turnBase origin=$originPos destino=$t de $count (horizontal=$isBook refluxo=$reflowMode)")
         list.stopScroll()
@@ -1032,7 +1042,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         }
         if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && dragAcc != 0 && oneTurnRule()) {
             Dbg.log("UP lento dragAcc=$dragAcc base=$turnBase")
-            // 2/3 superiores, arrasto lento: troca só uma página (se andou um mínimo)
+            // 4/5 superiores, arrasto lento: troca só uma página (se andou um mínimo)
             if (abs(dragAcc) >= dp(24)) swipeTurn(if (dragAcc > 0) 1 else -1) else snapToNearestPage()
         } else if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
             dragAcc != 0 && list.layoutManager != null
@@ -1178,7 +1188,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         }
         Dbg.log("flingStrip v=$v topo=$dragTopZone inicio=$stripStartPage")
         if (dragTopZone && stripStartPage >= 0 && !selGesture) {
-            // 2/3 superiores: o deslize rápido leva só à página vizinha
+            // 4/5 superiores: o deslize rápido leva só à página vizinha
             val n = list.adapter?.itemCount ?: 0
             val l = list.width.toFloat()
             val w = hScroll.width.toFloat()
@@ -1401,6 +1411,23 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
             true
         }
         Dbg.on = true
+        // registra o motivo de um fechamento inesperado (aparece no registro de teste na abertura seguinte)
+        run {
+            val sp = getSharedPreferences("leitor", MODE_PRIVATE)
+            sp.getString("lastCrash", null)?.let {
+                Dbg.log("FECHAMENTO INESPERADO ANTERIOR:\n$it")
+                sp.edit().remove("lastCrash").apply()
+            }
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                try {
+                    val txt = android.util.Log.getStackTraceString(e).take(5000) + "\n--- registro antes:\n" + Dbg.text().takeLast(2500)
+                    sp.edit().putString("lastCrash", txt).commit()
+                } catch (_: Throwable) {
+                }
+                prev?.uncaughtException(t, e)
+            }
+        }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(dbgBtn)
         val row3Lp = LinearLayout.LayoutParams(
@@ -2173,7 +2200,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
             override fun onFling(velocityX: Int, velocityY: Int): Boolean {
                 if (scaling || pinchedRecently || selDragging) return true
                 Dbg.log("onFling vx=$velocityX vy=$velocityY dragAcc=$dragAcc topo=$dragTopZone regra=${oneTurnRule()} zoom=$zoom")
-                // Original/quadrinhos verticais COM zoom: nos 2/3 superiores o deslize rápido troca só uma página
+                // Original/quadrinhos verticais COM zoom: nos 4/5 superiores o deslize rápido troca só uma página
                 if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
                     flingSeen = true
                     list.stopScroll()
@@ -2195,7 +2222,7 @@ No 1/3 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
                 }
                 flingSeen = true
                 if (oneTurnRule()) {
-                    // 2/3 superiores: o deslize rápido troca só uma página
+                    // 4/5 superiores: o deslize rápido troca só uma página
                     val v1 = if (isBook) velocityX else velocityY
                     swipeTurn(if (v1 > 0) 1 else -1) // velocidade positiva = rumo à página seguinte
                     return true
