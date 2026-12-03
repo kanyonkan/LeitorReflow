@@ -146,15 +146,28 @@ object Dbg {
     private val sb = StringBuilder()
     private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
     @Volatile var on = false
+    private var sp: android.content.SharedPreferences? = null
+
+    /** Guarda as últimas linhas no disco: se o processo morrer, a próxima abertura mostra o que houve antes. */
+    @Synchronized fun init(c: Context) {
+        if (sp != null) return
+        sp = c.getSharedPreferences("dbg", Context.MODE_PRIVATE)
+        val prev = sp?.getString("tail", "") ?: ""
+        if (prev.isNotEmpty() && sb.isEmpty()) sb.append("=== FINAL DO REGISTRO ANTERIOR (processo novo) ===\n").append(prev).append("=== fim ===\n")
+    }
 
     @Synchronized fun log(m: String) {
         if (!on) return
         sb.append(fmt.format(java.util.Date())).append(' ').append(m).append('\n')
         if (sb.length > 120000) sb.delete(0, sb.length - 90000)
+        sp?.edit()?.putString("tail", sb.substring(maxOf(0, sb.length - 3500)))?.apply()
     }
 
     @Synchronized fun text(): String = sb.toString()
-    @Synchronized fun clear() = sb.setLength(0)
+    @Synchronized fun clear() {
+        sb.setLength(0)
+        sp?.edit()?.remove("tail")?.apply()
+    }
 }
 
 /** LinearLayoutManager que permite travar a rolagem lateral feita com o dedo. */
@@ -1417,6 +1430,8 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             true
         }
         Dbg.on = true
+        Dbg.init(this)
+        Dbg.log("onCreate pid=${android.os.Process.myPid()} estadoSalvo=${savedInstanceState != null} intent=${intent?.action}")
         // registra o motivo de um fechamento inesperado (aparece no registro de teste na abertura seguinte)
         run {
             val sp = getSharedPreferences("leitor", MODE_PRIVATE)
@@ -1642,8 +1657,19 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Dbg.log("onTrimMemory nível=$level")
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Dbg.log("onLowMemory")
+    }
+
     override fun onPause() {
         super.onPause()
+        Dbg.log("onPause finalizando=$isFinishing")
         // gravação imediata (commit): se o app for fechado à força logo depois, não se perde
         savePage(true)
         saveCenter(true)
@@ -1651,12 +1677,14 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     override fun onStop() {
         super.onStop()
+        Dbg.log("onStop finalizando=$isFinishing")
         savePage(true)
         saveCenter(true)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        Dbg.log("onDestroy finalizando=$isFinishing configuracao=$isChangingConfigurations")
         if (liveWindows > 0) liveWindows--
         if (hasPdf && windowsWithPdf > 0) windowsWithPdf--
         loadToken++
@@ -2209,6 +2237,8 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         list.onFlingListener = object : RecyclerView.OnFlingListener() {
             override fun onFling(velocityX: Int, velocityY: Int): Boolean {
                 if (scaling || pinchedRecently || selDragging) return true
+                val rt = Runtime.getRuntime()
+                Dbg.log("memória ${(rt.totalMemory() - rt.freeMemory()) shr 20}/${rt.maxMemory() shr 20} MB")
                 Dbg.log("onFling vx=$velocityX vy=$velocityY dragAcc=$dragAcc topo=$dragTopZone regra=${oneTurnRule()} zoom=$zoom")
                 // Original/quadrinhos verticais COM zoom: nos 12/13 superiores o deslize rápido troca só uma página
                 if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
