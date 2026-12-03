@@ -1394,9 +1394,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             gravity = Gravity.CENTER_VERTICAL
         }
         layoutBtn = makeBtn("") { cyclePageLayout() }
-        val centerBtn = makeBtn("Centralizar") { centerPage() }
+        val centerBtn = makeBtn("Centrali-\nzar") { centerPage() }
         centerBtnRef = centerBtn
-        settingsBtn = makeBtn("Configurar") { showSettings() }
+        settingsBtn = makeBtn("Configu-\nrar") { showSettings() }
         val rotBtn = makeBtn("\u21BB") { rotateScreen() }
         rotBtn.textSize = 18f
         rotBtn.contentDescription = "Girar a tela 90° para a direita"
