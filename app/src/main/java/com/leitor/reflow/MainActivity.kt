@@ -404,22 +404,28 @@ class MainActivity : AppCompatActivity() {
         // vertical: o deslize corre (velocidade em px/s x este tempo) px e desacelera; maior = corre mais longe
         const val VERTICAL_FLING_SECONDS = 0.8f
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
-        val INSTRUCTIONS = """Arquivos suportados: PDF, EPUB, DOCX, DOC, CBZ, CBR, CB7
+        val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão acima duas vezes.
+
+Arquivos suportados: PDF, EPUB, DOCX, DOC, CBZ, CBR, CB7
+
+Botões do Menu superior: Os botões mudam conforme o tipo de arquivo e modalidade de leitura.
 
 Toques no centro da tela:
-1 toque: exibe/oculta menu superior e botão de página (embaixo).
-2 toques: incrementa zoom um nível.
-3 toques (PDF): troca o modo de exibição (Original/Refluxo).
 
-Botão de página: permite pular para uma página desejada. O botão de retorno do Android leva de volta à página de partida.
+1 toque: exibe/oculta menu superior e Botão de página (embaixo).
+
+2 toques: incrementa zoom um nível.
+
+3 toques (PDF): troca o modo de exibição (Original/ Refluxo).
+
+Botão de página (embaixo): permite pular para uma página desejada. O botão de retorno do Android leva de volta à página de partida.
 
 Zoom:
 Movimento de pinça: zoom+ e zoom-.
-Botões A+ e A-: zoom+ e zoom-.
+Botões do Menu superior A+ e A-: zoom+ e zoom-.
 2 toques: zoom+.
 
-Toques nas laterais (somente toque simples):
-Troca página (avança ou recua conforme o lado).
+Toques nas laterais (somente toque simples): Troca página (avança ou recua, conforme o lado).
 
 Arrasto com o dedo:
 Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido).
@@ -463,7 +469,11 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private lateinit var centerBtnRef: Button
     private val sizeBtns = ArrayList<Button>()
     private var openBtnMinH = 0
-    private var swipeLock = false // só quadrinhos: o deslizamento do dedo não troca de página
+    private var swipeLock = false // quadrinhos e PDF Original: o deslizamento do dedo não troca de página
+    private lateinit var pdfSwipeBtn: Button // o mesmo botão, na 2ª linha do menu do PDF (só modo Original)
+
+    /** Trava de troca por deslizamento em vigor: quadrinhos, ou PDF no modo Original. */
+    private fun lockOn(): Boolean = swipeLock && (docIsComic || (isPdfDoc() && !reflowMode))
     private val docxOriginal = true // DOCX: o texto sempre aparece com a formatação do documento
     private var epubFile: File? = null // cópia do EPUB aberto (acesso direto às figuras)
     @Volatile private var epubZip: java.util.zip.ZipFile? = null
@@ -601,7 +611,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     /** Nos 12/13 superiores, qualquer arrasto troca exatamente uma página (Refluxo; Original sem zoom). */
     private fun oneTurnRule(): Boolean =
         dragTopZone && !scaling && !pinchedRecently && !selGesture && !selDragging &&
-            !(swipeLock && docIsComic) && (reflowMode || zoom <= 1f) && originPos >= 0 &&
+            !lockOn() && (reflowMode || zoom <= 1f) && originPos >= 0 &&
             list.layoutManager != null && (list.adapter?.itemCount ?: 0) > 0 && turnBase >= 0
 
     /** Vai para a página seguinte (+1) ou anterior (-1) à página em que o arrasto começou, alinhada. */
@@ -1016,7 +1026,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             tripleArmed = false
         }
         tapDetector.onTouchEvent(ev)
-        val zoomedBook = isBook && !reflowMode && zoom > 1f && !(swipeLock && docIsComic)
+        val zoomedBook = isBook && !reflowMode && zoom > 1f && !lockOn()
         if (zoomedBook) {
             // arrasto para os lados com zoom: as páginas formam uma "faixa" contínua (ver handleStrip)
             when (handleStrip(ev)) {
@@ -1366,12 +1376,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         searchBtnRef = searchBtn
         (searchBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.6f
         row1.addView(searchBtn)
-        swipeBtn = makeBtn("Barrar troca por deslizamento") {
+        val toggleLock = {
             swipeLock = !swipeLock
             applySwipeLock()
             applyTheme()
             updateLabels()
         }
+        swipeBtn = makeBtn("Barrar troca por deslizamento") { toggleLock() }
         (swipeBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.5f
         swipeBtn.visibility = View.GONE
         row1.addView(swipeBtn)
@@ -1390,8 +1401,15 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         rotBtn.textSize = 18f
         rotBtn.contentDescription = "Girar a tela 90° para a direita"
         rotBtn.layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(dp(2), 0, dp(2), 0) }
+        pdfSwipeBtn = makeBtn("Barrar troca por deslizamento") { toggleLock() }
+        pdfSwipeBtn.textSize = 12f
+        pdfSwipeBtn.visibility = View.GONE
+        (centerBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.8f
+        (settingsBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.8f
+        (pdfSwipeBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.4f
         row2.addView(layoutBtn)
         row2.addView(centerBtn)
+        row2.addView(pdfSwipeBtn)
         pageViewBtn = makeBtn("Ver página") { showImageViewer("pdfpage:${currentPage()}") }
         pageViewBtn.visibility = View.GONE
         row2.addView(pageViewBtn)
@@ -1691,6 +1709,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         swipeBtn.visibility = if (docIsComic && !noDoc) View.VISIBLE else View.GONE
         pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
+        pdfSwipeBtn.visibility = if (!noDoc && isPdf && !reflowMode) View.VISIBLE else View.GONE
+        pdfSwipeBtn.text = swipeBtn.text
+        applySwipeLock()
         rowTwo.visibility = if (noDoc) View.GONE else View.VISIBLE
         centerBtnRef.visibility = if (reflowMode) View.GONE else View.VISIBLE // só PDF Original, CBZ e CBR
         openBtn.text = if (noDoc) "Toque aqui para abrir documentos. Toque duplo: instruções" else "Abrir"
@@ -2152,7 +2173,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     private fun applySwipeLock() {
-        (list.layoutManager as? PagerLayoutManager)?.swipeLock = swipeLock && docIsComic
+        (list.layoutManager as? PagerLayoutManager)?.swipeLock = lockOn()
     }
 
     private fun applyMode() {
@@ -2172,7 +2193,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             override fun onFling(velocityX: Int, velocityY: Int): Boolean {
                 if (scaling || pinchedRecently || selDragging) return true
                 // Original/quadrinhos verticais COM zoom: nos 12/13 superiores o deslize rápido troca só uma página
-                if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
+                if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !lockOn() && !selGesture) {
                     flingSeen = true
                     list.stopScroll()
                     val dirZ = if (velocityY > 0) 1 else -1
@@ -2184,7 +2205,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     if (!scrollToPageLimit(dirZ, curZ)) comicStepVertical(dirZ, nZ, 0f)
                     return true
                 }
-                if (swipeLock && docIsComic) {
+                if (lockOn()) {
                     // trava ligada: o deslize rápido leva a página até a borda, sem passar para outra
                     if (!isBook) {
                         val dy = (list.layoutManager as? PagerLayoutManager)?.edgeDelta(velocityY > 0) ?: 0
@@ -2255,9 +2276,11 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             it.setBackgroundColor(if (night) Color.parseColor("#2C2C2C") else Color.parseColor("#D8D3C4"))
         }
         styleOpenBtn()
-        if (swipeLock && docIsComic) { // trava acionada: botão em destaque
-            swipeBtn.setBackgroundColor(Color.parseColor("#B5541C"))
-            swipeBtn.setTextColor(Color.WHITE)
+        if (lockOn()) { // trava acionada: botão em destaque
+            for (b in listOf(swipeBtn, pdfSwipeBtn)) {
+                b.setBackgroundColor(Color.parseColor("#B5541C"))
+                b.setTextColor(Color.WHITE)
+            }
         }
         controller.isAppearanceLightStatusBars = !night
         controller.isAppearanceLightNavigationBars = !night
