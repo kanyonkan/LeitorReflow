@@ -1532,6 +1532,7 @@ No 1/5 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         controller = WindowCompat.getInsetsController(window, root)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
 
         // a barra de botões respeita a barra de status e o recorte da câmera
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -1817,8 +1818,11 @@ No 1/5 inferior: avança várias páginas, conforme a velocidade de arrasto (ava
         barVisible = !barVisible
         if (barVisible) barShownAt = SystemClock.uptimeMillis()
         bar.visibility = if (barVisible) View.VISIBLE else View.GONE
-        if (barVisible) controller.show(WindowInsetsCompat.Type.systemBars())
-        else controller.hide(WindowInsetsCompat.Type.systemBars())
+        // só a barra de status acompanha o menu; a de navegação fica sempre escondida, para que um
+        // deslize que começa na borda inferior não seja tomado pelo Android como "voltar ao início"
+        if (barVisible) controller.show(WindowInsetsCompat.Type.statusBars())
+        else controller.hide(WindowInsetsCompat.Type.statusBars())
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
         updatePageIndicator() // o número da página aparece e some junto com o menu
     }
 
