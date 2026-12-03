@@ -4906,7 +4906,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val book = viewType == 1
             val box = LinearLayout(parent.context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(20), dp(if (book) 40 else 14), dp(20), dp(if (book) 70 else 18))
+                setPadding(dp(20), dp(14), dp(20), dp(if (book) 70 else 18)) // topo igual nos dois modos
             }
             val label = TextView(parent.context).apply {
                 textSize = 12f
