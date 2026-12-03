@@ -613,11 +613,27 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
     }
 
+    /**
+     * Formato vertical: se a página é mais alta que a tela e ainda não chegou ao limite no sentido do deslize,
+     * o deslize só a leva até esse limite (base, para avançar; topo, para recuar). Retorna true se tratou.
+     */
+    private fun scrollToPageLimit(dir: Int, base: Int): Boolean {
+        val v = lm().findViewByPosition(base) ?: return false
+        val tol = dp(6)
+        val d = if (dir > 0) v.bottom - list.height else v.top - pageTopY()
+        if ((dir > 0 && d <= tol) || (dir < 0 && d >= -tol)) return false
+        snapAfterFling = false
+        alignTarget = -1
+        list.smoothScrollBy(0, d, null, 180)
+        return true
+    }
+
     private fun swipeTurnImpl(dir: Int) {
         val count = list.adapter?.itemCount ?: 0
         if (count <= 0) return
         val t = (turnBase + dir).coerceIn(0, count - 1)
         list.stopScroll()
+        if (!isBook && scrollToPageLimit(dir, turnBase)) return
         if (t == turnBase) {
             snapToNearestPage()
             return
@@ -1178,8 +1194,14 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val l = list.width.toFloat()
             val w = hScroll.width.toFloat()
             val maxS = (n * l - w).coerceAtLeast(0f)
-            val pg = (stripStartPage + (if (v > 0) 1 else -1)).coerceIn(0, n - 1)
-            val to = (pg * l).coerceIn(0f, maxS)
+            val p0 = stripStartPage
+            val fwd = v > 0
+            val tolS = dp(6).toFloat()
+            // página mais larga que a tela: o primeiro deslize leva até a borda da página; o seguinte troca de página
+            val limit = if (fwd) (p0 + 1) * l - w else p0 * l
+            val atLimit = if (fwd) stripS >= limit - tolS else stripS <= limit + tolS
+            val to = if (l > w + 1f && !atLimit) limit.coerceIn(0f, maxS)
+            else (((p0 + (if (fwd) 1 else -1)).coerceIn(0, n - 1)) * l).coerceIn(0f, maxS)
             runStripAnim(stripS, to, 260L, android.view.animation.DecelerateInterpolator(2f)) { snapStrip() }
             return
         }
@@ -2153,7 +2175,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
                     flingSeen = true
                     list.stopScroll()
-                    comicStepVertical(if (velocityY > 0) 1 else -1, list.adapter?.itemCount ?: 0)
+                    val dirZ = if (velocityY > 0) 1 else -1
+                    val nZ = list.adapter?.itemCount ?: 0
+                    val fz = lm().findFirstVisibleItemPosition().coerceAtLeast(0)
+                    val fvz = lm().findViewByPosition(fz)
+                    val curZ = (if (fvz != null && fvz.bottom < list.height * 0.25f) fz + 1 else fz).coerceIn(0, (nZ - 1).coerceAtLeast(0))
+                    // primeiro leva a página ao limite; só o deslize seguinte troca de página (entrando pelo topo)
+                    if (!scrollToPageLimit(dirZ, curZ)) comicStepVertical(dirZ, nZ, 0f)
                     return true
                 }
                 if (swipeLock && docIsComic) {
@@ -2401,7 +2429,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
      * Quadrinhos com zoom, formato vertical: a página que entra pelo toque lateral aparece na mesma
      * posição relativa (topo, meio, base…) da que saiu.
      */
-    private fun comicStepVertical(delta: Int, count: Int) {
+    private fun comicStepVertical(delta: Int, count: Int, entryFrac: Float = -1f) {
         // referência: o topo da tela (y = 0), o mesmo alvo do encaixe após o deslize; a posição relativa
         // dentro da página (0 = topo ... 1 = base) é levada para a página que entra
         val vpH = list.height
@@ -2410,7 +2438,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val cur = (if (fv != null && fv.bottom < list.height * 0.25f) first + 1 else first).coerceIn(0, count - 1)
         val cv = lm().findViewByPosition(cur)
         val range = if (cv != null) cv.height - vpH else 0
-        val frac = if (cv != null && range > 0) ((0 - cv.top).toFloat() / range).coerceIn(0f, 1f) else 0f
+        val frac = if (entryFrac >= 0f) entryFrac
+        else if (cv != null && range > 0) ((0 - cv.top).toFloat() / range).coerceIn(0f, 1f) else 0f
         val t = (cur + delta).coerceIn(0, count - 1)
         if (t == cur) return
         val tv = lm().findViewByPosition(t)
