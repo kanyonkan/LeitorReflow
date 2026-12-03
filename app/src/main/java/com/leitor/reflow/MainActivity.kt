@@ -141,35 +141,6 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     }
 }
 
-/** REGISTRO DE TESTE TEMPORÁRIO (versão de teste): anota os gestos de troca de página. */
-object Dbg {
-    private val sb = StringBuilder()
-    private val fmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-    @Volatile var on = false
-    private var sp: android.content.SharedPreferences? = null
-
-    /** Guarda as últimas linhas no disco: se o processo morrer, a próxima abertura mostra o que houve antes. */
-    @Synchronized fun init(c: Context) {
-        if (sp != null) return
-        sp = c.getSharedPreferences("dbg", Context.MODE_PRIVATE)
-        val prev = sp?.getString("tail", "") ?: ""
-        if (prev.isNotEmpty() && sb.isEmpty()) sb.append("=== FINAL DO REGISTRO ANTERIOR (processo novo) ===\n").append(prev).append("=== fim ===\n")
-    }
-
-    @Synchronized fun log(m: String) {
-        if (!on) return
-        sb.append(fmt.format(java.util.Date())).append(' ').append(m).append('\n')
-        if (sb.length > 120000) sb.delete(0, sb.length - 90000)
-        sp?.edit()?.putString("tail", sb.substring(maxOf(0, sb.length - 3500)))?.apply()
-    }
-
-    @Synchronized fun text(): String = sb.toString()
-    @Synchronized fun clear() {
-        sb.setLength(0)
-        sp?.edit()?.remove("tail")?.apply()
-    }
-}
-
 /** LinearLayoutManager que permite travar a rolagem lateral feita com o dedo. */
 class PagerLayoutManager(context: Context, orientation: Int) :
     LinearLayoutManager(context, orientation, false) {
@@ -451,8 +422,8 @@ Toques nas laterais (somente toque simples):
 Troca página (avança ou recua conforme o lado).
 
 Arrasto com o dedo:
-Nos 12/13 superiores da tela: troca página (avança ou recua conforme o sentido).
-No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
+Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido).
+No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 0.92f
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -638,7 +609,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         try {
             swipeTurnImpl(dir)
         } catch (e: Throwable) {
-            Dbg.log("swipeTurn erro: ${e.javaClass.simpleName}: ${e.message}")
             try { snapToNearestPage() } catch (_: Throwable) {}
         }
     }
@@ -647,7 +617,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val count = list.adapter?.itemCount ?: 0
         if (count <= 0) return
         val t = (turnBase + dir).coerceIn(0, count - 1)
-        Dbg.log("swipeTurn dir=$dir base=$turnBase origin=$originPos destino=$t de $count (horizontal=$isBook refluxo=$reflowMode)")
         list.stopScroll()
         if (t == turnBase) {
             snapToNearestPage()
@@ -977,7 +946,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             overInvalid = false
             downY = ev.y
             turnBase = dominantPos()
-            Dbg.log("DOWN y=${ev.y.toInt()}/${root.height} base=$turnBase origin=$originPos zoom=$zoom refluxo=$reflowMode horizontal=$isBook")
             snapAfterFling = false // tocar na tela interrompe a corrida: sem encaixe
             alignTarget = -1
             glideSeq++ // e cancela as conferências de chegada de um salto em andamento
@@ -1060,7 +1028,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             lastLinkTap = SystemClock.uptimeMillis()
         }
         if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && dragAcc != 0 && oneTurnRule()) {
-            Dbg.log("UP lento dragAcc=$dragAcc base=$turnBase")
             // 12/13 superiores, arrasto lento: troca só uma página (se andou um mínimo)
             if (abs(dragAcc) >= dp(24)) swipeTurn(if (dragAcc > 0) 1 else -1) else snapToNearestPage()
         } else if (ev.actionMasked == MotionEvent.ACTION_UP && !flingSeen && isBook && !(!reflowMode && zoom > 1f) &&
@@ -1205,7 +1172,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             snapStrip()
             return
         }
-        Dbg.log("flingStrip v=$v topo=$dragTopZone inicio=$stripStartPage")
         if (dragTopZone && stripStartPage >= 0 && !selGesture) {
             // 12/13 superiores: o deslize rápido leva só à página vizinha
             val n = list.adapter?.itemCount ?: 0
@@ -1416,47 +1382,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         bar.addView(row2, row2Lp)
         rowTwo = row2
 
-        // --- VERSÃO DE TESTE: registro de gestos (toque = copiar, segurar = limpar) ---
-        val dbgBtn = makeBtn("Registro (teste): toque = copiar, segurar = limpar") {
-            val head = "LeitorReflow registro de teste | ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE}\n"
-            val txt = head + Dbg.text()
-            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("registro", txt))
-            Toast.makeText(this, "Registro copiado (${txt.count { it == '\n' }} linhas). Cole no chat.", Toast.LENGTH_LONG).show()
-        }
-        dbgBtn.setOnLongClickListener {
-            Dbg.clear()
-            Toast.makeText(this, "Registro limpo.", Toast.LENGTH_SHORT).show()
-            true
-        }
-        Dbg.on = true
-        Dbg.init(this)
-        Dbg.log("onCreate pid=${android.os.Process.myPid()} estadoSalvo=${savedInstanceState != null} intent=${intent?.action}")
-        // registra o motivo de um fechamento inesperado (aparece no registro de teste na abertura seguinte)
-        run {
-            val sp = getSharedPreferences("leitor", MODE_PRIVATE)
-            sp.getString("lastCrash", null)?.let {
-                Dbg.log("FECHAMENTO INESPERADO ANTERIOR:\n$it")
-                sp.edit().remove("lastCrash").apply()
-            }
-            val prev = Thread.getDefaultUncaughtExceptionHandler()
-            Thread.setDefaultUncaughtExceptionHandler { t, e ->
-                try {
-                    val txt = android.util.Log.getStackTraceString(e).take(5000) + "\n--- registro antes:\n" + Dbg.text().takeLast(2500)
-                    sp.edit().putString("lastCrash", txt).commit()
-                } catch (_: Throwable) {
-                }
-                prev?.uncaughtException(t, e)
-            }
-        }
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(dbgBtn)
-        val row3Lp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        row3Lp.topMargin = dp(2)
-        bar.addView(row3, row3Lp)
-
         status = TextView(this).apply {
             text = "Toque em Abrir e escolha um PDF, DOC, DOCX, EPUB, CBZ, CBR ou CB7."
             textSize = 13f
@@ -1657,19 +1582,8 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        Dbg.log("onTrimMemory nível=$level")
-    }
-
-    override fun onLowMemory() {
-        super.onLowMemory()
-        Dbg.log("onLowMemory")
-    }
-
     override fun onPause() {
         super.onPause()
-        Dbg.log("onPause finalizando=$isFinishing")
         // gravação imediata (commit): se o app for fechado à força logo depois, não se perde
         savePage(true)
         saveCenter(true)
@@ -1677,14 +1591,12 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     override fun onStop() {
         super.onStop()
-        Dbg.log("onStop finalizando=$isFinishing")
         savePage(true)
         saveCenter(true)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        Dbg.log("onDestroy finalizando=$isFinishing configuracao=$isChangingConfigurations")
         if (liveWindows > 0) liveWindows--
         if (hasPdf && windowsWithPdf > 0) windowsWithPdf--
         loadToken++
@@ -2237,9 +2149,6 @@ No 1/13 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         list.onFlingListener = object : RecyclerView.OnFlingListener() {
             override fun onFling(velocityX: Int, velocityY: Int): Boolean {
                 if (scaling || pinchedRecently || selDragging) return true
-                val rt = Runtime.getRuntime()
-                Dbg.log("memória ${(rt.totalMemory() - rt.freeMemory()) shr 20}/${rt.maxMemory() shr 20} MB")
-                Dbg.log("onFling vx=$velocityX vy=$velocityY dragAcc=$dragAcc topo=$dragTopZone regra=${oneTurnRule()} zoom=$zoom")
                 // Original/quadrinhos verticais COM zoom: nos 12/13 superiores o deslize rápido troca só uma página
                 if (!isBook && !reflowMode && zoom > 1f && dragTopZone && !(swipeLock && docIsComic) && !selGesture) {
                     flingSeen = true
