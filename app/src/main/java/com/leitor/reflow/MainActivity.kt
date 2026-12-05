@@ -2592,7 +2592,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val zoomTxt = if (kotlin.math.abs(level - 1f) > 0.005f) {
             "x" + String.format(java.util.Locale.US, "%.2f", level).trimEnd('0').trimEnd('.') + " "
         } else ""
-        val line1 = "${zoomTxt}Página $p de $n"
+        val line1 = "${zoomTxt}${if (docIsImage) "Arquivo" else "Página"} $p de $n"
         val extTxt = when {
             docIsImage -> (comicFiles.getOrNull(currentPage())?.extension?.lowercase()?.ifEmpty { null } ?: currentExt.ifEmpty { "jpg" })
             docIsComic -> currentExt.ifEmpty { "cbz" }
@@ -4467,8 +4467,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             addView(input)
         }
         val dlg = AlertDialog.Builder(this)
-            .setTitle("Ir para a página")
-            .setMessage("Digite o número da página (1 a $n)")
+            .setTitle(if (docIsImage) "Ir para o arquivo" else "Ir para a página")
+            .setMessage("Digite o número ${if (docIsImage) "do arquivo" else "da página"} (1 a $n)")
             .setView(box)
             .setPositiveButton("OK") { _, _ -> goToTyped(input.text.toString(), n) }
             .setNegativeButton("Cancelar", null)
