@@ -47,4 +47,5 @@ dependencies {
     implementation("me.zhanghai.android.libarchive:library:1.1.6")
     implementation("org.apache.commons:commons-compress:1.21")
     implementation("org.tukaani:xz:1.9")
+    implementation("com.caverock:androidsvg-aar:1.4")
 }

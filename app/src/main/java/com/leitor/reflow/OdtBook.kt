@@ -12,7 +12,10 @@ import java.util.zip.ZipFile
 
 /**
  * Leitor de ODT (OpenDocument Texto): lê o texto, negrito, itálico, sublinhado, tamanho, títulos,
- * alinhamento, listas, tabelas simples, links, índice e figuras, e divide em "páginas" como o DOCX.
+ * alinhamento, listas (com numeração), tabelas simples, links, índice, figuras, notas de rodapé, caixas
+ * de texto, comentários e alterações rastreadas, e divide em "páginas" como o DOCX.
+ * Formatações extras (Fmt): 6 = comentário (fonte monoespaçada, roxo), 7 = texto inserido (azul sublinhado),
+ * 8 = texto apagado (vermelho riscado).
  */
 object OdtBook {
 
@@ -21,9 +24,35 @@ object OdtBook {
         val sizePt: Float?, val align: Int, val breakBefore: Boolean
     )
 
-    fun load(file: File): EpubBook.Result = ZipFile(file).use { load(it) }
+    /** Resultado da leitura: parágrafos + links + destinos + geometria da página (em pontos). */
+    internal class Parsed(
+        val paras: List<EpubBook.Para>, val links: List<EpubBook.LinkRef>, val anchors: Map<String, Int>,
+        val pageW: Float, val pageH: Float, val mTop: Float, val mBottom: Float, val mLeft: Float, val mRight: Float
+    )
 
-    private fun load(zip: ZipFile): EpubBook.Result {
+    fun load(file: File): EpubBook.Result = ZipFile(file).use {
+        val p = parse(it)
+        EpubBook.finish(p.paras, p.links, p.anchors, emptyMap())
+    }
+
+    /** Lê o ODT (para o Refluxo e para o modo Aproximado). As figuras são lidas do mesmo zip pelo nome. */
+    internal fun parse(file: File): Parsed = ZipFile(file).use { parse(it) }
+
+    private fun lengthPt(v: String?): Float? {
+        if (v.isNullOrBlank()) return null
+        val m = Regex("^\\s*(-?[0-9.]+)\\s*([a-z%]*)\\s*$").find(v) ?: return null
+        val n = m.groupValues[1].toFloatOrNull() ?: return null
+        return when (m.groupValues[2]) {
+            "cm" -> n * 72f / 2.54f
+            "mm" -> n * 72f / 25.4f
+            "in" -> n * 72f
+            "pt", "" -> n
+            "pc" -> n * 12f
+            else -> null
+        }
+    }
+
+    private fun parse(zip: ZipFile): Parsed {
         fun read(name: String): String? {
             val e = zip.getEntry(name) ?: return null
             return EpubBook.str(zip.getInputStream(e).use { it.readBytes() })
@@ -58,8 +87,97 @@ object OdtBook {
                 )
             }
         }
-        read("styles.xml")?.let { readStyles(Jsoup.parse(it, "", Parser.xmlParser())) }
+        val stylesDoc = read("styles.xml")?.let { Jsoup.parse(it, "", Parser.xmlParser()) }
+        stylesDoc?.let { readStyles(it) }
         readStyles(contentDoc)
+
+        // estilos de lista: nome -> nível -> (numerado?, formato, prefixo, sufixo, início, marcador)
+        class Ls(val number: Boolean, val fmt: String, val prefix: String, val suffix: String, val start: Int, val bullet: String)
+        val listStyles = HashMap<String, HashMap<Int, Ls>>()
+        fun readListStyles(doc: org.jsoup.nodes.Document) {
+            for (ls in doc.getElementsByTag("text:list-style")) {
+                val name = ls.attr("text:name")
+                if (name.isEmpty()) continue
+                val lv = HashMap<Int, Ls>()
+                for (c in ls.children()) {
+                    val level = c.attr("text:level").toIntOrNull() ?: continue
+                    when (c.tagName()) {
+                        "text:list-level-style-number" -> lv[level] = Ls(
+                            true, c.attr("style:num-format"), c.attr("style:num-prefix"),
+                            if (c.hasAttr("style:num-suffix")) c.attr("style:num-suffix") else ".",
+                            c.attr("text:start-value").toIntOrNull() ?: 1, ""
+                        )
+                        "text:list-level-style-bullet" ->
+                            lv[level] = Ls(false, "", "", "", 1, c.attr("text:bullet-char").ifEmpty { "•" })
+                    }
+                }
+                listStyles[name] = lv
+            }
+        }
+        stylesDoc?.let { readListStyles(it) }
+        readListStyles(contentDoc)
+
+        fun roman(n0: Int, upper: Boolean): String {
+            var n = n0.coerceIn(1, 3999)
+            val v = intArrayOf(1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1)
+            val s = arrayOf("M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I")
+            val sb = StringBuilder()
+            for (i in v.indices) while (n >= v[i]) { sb.append(s[i]); n -= v[i] }
+            return if (upper) sb.toString() else sb.toString().lowercase()
+        }
+        fun letters(n0: Int, upper: Boolean): String {
+            var n = n0.coerceAtLeast(1)
+            val sb = StringBuilder()
+            while (n > 0) { n--; sb.insert(0, ('a' + n % 26)); n /= 26 }
+            return if (upper) sb.toString().uppercase() else sb.toString()
+        }
+        fun markerFor(style: String?, level: Int, n: Int): String {
+            val l = style?.let { listStyles[it]?.get(level) } ?: return "•"
+            if (!l.number) return l.bullet.ifEmpty { "•" }
+            val num = when (l.fmt) {
+                "a" -> letters(n, false)
+                "A" -> letters(n, true)
+                "i" -> roman(n, false)
+                "I" -> roman(n, true)
+                "" -> return "•"
+                else -> n.toString()
+            }
+            return l.prefix + num + l.suffix
+        }
+
+        // alterações rastreadas: id -> (é remoção?, texto apagado)
+        val changeDeleted = HashMap<String, String>()
+        val changeInsert = HashSet<String>()
+        fun plain(el: Element, out: StringBuilder) {
+            for (n in el.childNodes()) {
+                if (n is TextNode) {
+                    out.append(n.wholeText.replace(Regex("\\s+"), " "))
+                } else if (n is Element) {
+                    when (n.tagName()) {
+                        "text:s" -> out.append(" ".repeat((n.attr("text:c").toIntOrNull() ?: 1).coerceIn(1, 40)))
+                        "text:tab" -> out.append('\t')
+                        "text:line-break" -> out.append('\n')
+                        "text:p", "text:h" -> {
+                            if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                            plain(n, out)
+                        }
+                        "text:note-citation", "office:annotation", "office:change-info", "dc:creator", "dc:date" -> {}
+                        else -> plain(n, out)
+                    }
+                }
+            }
+        }
+        fun plainText(el: Element): String {
+            val o = StringBuilder()
+            plain(el, o)
+            return o.toString().replace(Regex("[ \\t]+"), " ").replace(Regex(" ?\\n ?"), "\n").trim()
+        }
+        for (cr in contentDoc.getElementsByTag("text:changed-region")) {
+            val id = cr.attr("text:id")
+            if (id.isEmpty()) continue
+            val del = cr.getElementsByTag("text:deletion").firstOrNull()
+            if (del != null) changeDeleted[id] = plainText(del) else if (cr.getElementsByTag("text:insertion").isNotEmpty()) changeInsert.add(id)
+        }
 
         fun chain(name: String?): List<St> {
             val out = ArrayList<St>()
@@ -105,7 +223,13 @@ object OdtBook {
         var fmts = ArrayList<Fmt>()
         var spans = ArrayList<Reflow.Span>()
         val pendingImages = ArrayList<String>()
+        class Blk(val text: String, val kind: Int, val value: Float, val extraItalic: Boolean = false)
+        val pendingBlocks = ArrayList<Blk>() // notas, caixas de texto, comentários e texto apagado: vão logo após o parágrafo
         var forceBreak = false
+        var noteN = 0
+        var commentN = 0
+        var insStart = -1 // alteração rastreada (inserção) em andamento: -1 nenhuma; -2 vem de parágrafos anteriores; >=0 começou aqui
+        var bodyStartPos = 0
 
         fun flushPara() {
             var end = sb.length
@@ -130,6 +254,13 @@ object OdtBook {
                 forceBreak = false
             }
             pendingImages.clear()
+            for (b in pendingBlocks) {
+                val f = ArrayList<Fmt>()
+                f.add(Fmt(0, b.text.length, b.kind, b.value))
+                if (b.extraItalic) f.add(Fmt(0, b.text.length, 1))
+                paras.add(EpubBook.Para(b.text, emptyList(), false, null, f))
+            }
+            pendingBlocks.clear()
             sb.setLength(0)
             fmts = ArrayList()
             spans = ArrayList()
@@ -187,23 +318,73 @@ object OdtBook {
                     val nm = n.attr("text:name")
                     if (nm.isNotEmpty()) anchors["#$nm"] = paras.size
                 }
-                "draw:frame" -> collectImages(n)
-                "text:note" -> {
-                    n.getElementsByTag("text:note-citation").firstOrNull()?.let { sb.append(it.text()) }
+                "draw:frame" -> {
+                    collectImages(n)
+                    val tb = n.getElementsByTag("draw:text-box").firstOrNull()
+                    if (tb != null) {
+                        val t = plainText(tb)
+                        if (t.isNotEmpty()) pendingBlocks.add(Blk("▣ $t", 1, 1f))
+                    }
                 }
-                "office:annotation", "text:tracked-changes", "text:note-body", "text:soft-page-break" -> {}
+                "text:note" -> {
+                    noteN++
+                    val label = n.getElementsByTag("text:note-citation").firstOrNull()?.text()?.trim().orEmpty().ifEmpty { noteN.toString() }
+                    val body = n.getElementsByTag("text:note-body").firstOrNull()
+                    val s0 = sb.length
+                    sb.append("[").append(label).append("]")
+                    fmts.add(Fmt(s0, sb.length, 3, 0.8f))
+                    val t = if (body != null) plainText(body) else ""
+                    if (t.isNotEmpty()) pendingBlocks.add(Blk("[$label] $t", 3, 0.85f))
+                }
+                "office:annotation" -> {
+                    commentN++
+                    val who = n.getElementsByTag("dc:creator").firstOrNull()?.text()?.trim().orEmpty()
+                    val t = plainText(n)
+                    val s0 = sb.length
+                    sb.append("[C").append(commentN).append("]")
+                    fmts.add(Fmt(s0, sb.length, 6))
+                    if (t.isNotEmpty()) {
+                        pendingBlocks.add(Blk("[C$commentN] Comentário" + (if (who.isNotEmpty()) " ($who)" else "") + ": " + t, 6, 0.9f))
+                    }
+                }
+                "text:change-start" -> {
+                    if (changeInsert.contains(n.attr("text:change-id"))) insStart = sb.length
+                }
+                "text:change-end" -> {
+                    if (changeInsert.contains(n.attr("text:change-id"))) {
+                        val from = if (insStart >= 0) insStart else if (insStart == -2) bodyStartPos else -1
+                        if (from in 0 until sb.length) fmts.add(Fmt(from, sb.length, 7))
+                        insStart = -1
+                    }
+                }
+                "text:change" -> {
+                    val d = changeDeleted[n.attr("text:change-id")]
+                    if (!d.isNullOrEmpty()) {
+                        val s0 = sb.length
+                        sb.append(d.replace('\n', ' '))
+                        fmts.add(Fmt(s0, sb.length, 8))
+                    }
+                }
+                "text:tracked-changes", "text:note-body", "text:soft-page-break" -> {}
                 else -> for (c in n.childNodes()) appendInline(c)
             }
         }
 
-        fun appendParagraph(p: Element, depth: Int) {
+        fun appendParagraph(p: Element, indent: Int, marker: String?) {
             val c = chain(p.attr("text:style-name"))
             val start = sb.length
             if (pick(c) { if (it.breakBefore) true else null } == true) forceBreak = true
-            if (depth > 0) sb.append("    ".repeat((depth - 1).coerceIn(0, 4))).append("• ")
+            if (marker != null) sb.append("    ".repeat(indent.coerceIn(0, 4))).append(marker).append(' ')
+            else if (indent > 0) sb.append("    ".repeat(indent.coerceIn(0, 4)).plus("  "))
             val bodyStart = sb.length
+            bodyStartPos = bodyStart
             for (n in p.childNodes()) appendInline(n)
             val end = sb.length
+            if (insStart == -2 && end > bodyStart) fmts.add(Fmt(bodyStart, end, 7))
+            else if (insStart >= 0 && end > insStart) {
+                fmts.add(Fmt(insStart, end, 7))
+                insStart = -2
+            } else if (insStart >= 0) insStart = -2
             if (end <= bodyStart) {
                 sb.setLength(start) // item de lista vazio: sem o marcador
                 return
@@ -227,15 +408,47 @@ object OdtBook {
             if (al != null) fmts.add(Fmt(start, end, al))
         }
 
+        fun walkList(l: Element, depth: Int, inherited: String?, walkBlocksRef: (Element, Int) -> Unit) {
+            val sname = l.attr("text:style-name").ifEmpty { null } ?: inherited
+            var n = (sname?.let { listStyles[it]?.get(depth)?.start } ?: 1) - 1
+            for (item in l.children()) {
+                val tag = item.tagName()
+                if (tag != "text:list-item" && tag != "text:list-header") continue
+                val header = tag == "text:list-header"
+                if (!header) n++
+                item.attr("text:start-value").toIntOrNull()?.let { n = it }
+                var first = true
+                for (c in item.children()) {
+                    when (c.tagName()) {
+                        "text:p", "text:h" -> {
+                            appendParagraph(c, depth - 1, if (first && !header) markerFor(sname, depth, n) else null)
+                            flushPara()
+                            first = false
+                        }
+                        "text:list" -> walkList(c, depth + 1, sname, walkBlocksRef)
+                        else -> walkBlocksRef(c, depth)
+                    }
+                }
+            }
+        }
+
         fun walkBlocks(parent: Element, depth: Int) {
             for (c in parent.children()) {
                 when (c.tagName()) {
                     "text:p", "text:h" -> {
-                        appendParagraph(c, depth)
+                        appendParagraph(c, 0, null)
                         flushPara()
                     }
-                    "text:list" -> walkBlocks(c, depth + 1)
-                    "text:list-item", "text:list-header" -> walkBlocks(c, depth)
+                    "text:list" -> walkList(c, 1, null) { e, d -> walkBlocks(e, d) }
+                    "text:change-start" -> if (changeInsert.contains(c.attr("text:change-id"))) insStart = -2
+                    "text:change-end" -> if (changeInsert.contains(c.attr("text:change-id"))) insStart = -1
+                    "text:change" -> {
+                        val d = changeDeleted[c.attr("text:change-id")]
+                        if (!d.isNullOrEmpty()) {
+                            pendingBlocks.add(Blk(d, 8, 1f))
+                            flushPara()
+                        }
+                    }
                     "table:table" -> {
                         for (tr in c.getElementsByTag("table:table-row")) {
                             var firstCell = true
@@ -246,7 +459,7 @@ object OdtBook {
                                 for (cp in tc.getElementsByTag("text:p")) {
                                     if (!firstP && sb.isNotEmpty() && !sb[sb.length - 1].isWhitespace()) sb.append(' ')
                                     firstP = false
-                                    appendParagraph(cp, 0)
+                                    appendParagraph(cp, 0, null)
                                 }
                             }
                             flushPara()
@@ -256,6 +469,10 @@ object OdtBook {
                     "text:alphabetical-index", "text:bibliography" -> walkBlocks(c, depth)
                     "draw:frame" -> {
                         collectImages(c)
+                        c.getElementsByTag("draw:text-box").firstOrNull()?.let {
+                            val t = plainText(it)
+                            if (t.isNotEmpty()) pendingBlocks.add(Blk("▣ $t", 1, 1f))
+                        }
                         flushPara()
                     }
                     "text:bookmark", "text:bookmark-start" -> {
@@ -270,6 +487,19 @@ object OdtBook {
             ?: throw IllegalArgumentException("ODT sem texto")
         walkBlocks(body, 0)
         flushPara()
-        return EpubBook.finish(paras, links, anchors, emptyMap())
+        // geometria da página (primeiro layout de página do documento)
+        val pl = stylesDoc?.getElementsByTag("style:page-layout-properties")?.firstOrNull()
+            ?: contentDoc.getElementsByTag("style:page-layout-properties").firstOrNull()
+        fun g(n: String, d: Float) = lengthPt(pl?.attr(n)) ?: d
+        val pw = g("fo:page-width", 595.3f).coerceIn(100f, 3000f)
+        val ph = g("fo:page-height", 841.9f).coerceIn(100f, 4000f)
+        val m0 = g("fo:margin", 56.7f)
+        var ml = g("fo:margin-left", m0)
+        var mr = g("fo:margin-right", m0)
+        var mt = g("fo:margin-top", m0)
+        var mb = g("fo:margin-bottom", m0)
+        if (ml + mr > pw * 0.6f) { ml = 56.7f; mr = 56.7f }
+        if (mt + mb > ph * 0.6f) { mt = 56.7f; mb = 56.7f }
+        return Parsed(paras, links, anchors, pw, ph, mt, mb, ml, mr)
     }
 }

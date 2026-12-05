@@ -406,7 +406,7 @@ class MainActivity : AppCompatActivity() {
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
         val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão acima duas vezes.
 
-Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, CBZ, CBR, CB7
+Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG
 
 Botões do Menu superior: Os botões mudam conforme o tipo de arquivo e modalidade de leitura.
 
@@ -416,7 +416,7 @@ Toques no centro da tela:
 
 2 toques: incrementa zoom um nível.
 
-3 toques (PDF): troca o modo de exibição (Original/ Refluxo).
+3 toques (PDF e ODT): troca o modo de exibição (PDF: Original/Refluxo; ODT: Aproximado/Refluxo).
 
 Botão de página (embaixo): permite pular para uma página desejada. O botão de retorno do Android leva de volta à página de partida.
 
@@ -460,6 +460,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var docIsOdt = false // arquivo aberto é ODT (também conta como docIsDocx: mesmo comportamento)
     private var docIsDoc = false // arquivo aberto é DOC
     private var docIsComic = false // arquivo aberto é CBZ/CBR (quadrinhos: usa o visualizador do modo Original)
+    private var docIsImage = false // foto solta (JPG, PNG, GIF, WebP, AVIF, SVG): também usa o visualizador de quadrinhos
+    private var imgLastPage = -1 // foto em que a centralização automática já foi feita
+    private var odtUri: Uri? = null // ODT aberto (o original, mesmo quando se vê o PDF aproximado)
+    private var odtApprox = false // ODT: true = modo Aproximado (padrão), false = Refluxo
+    private var pendingFrac = -1f // posição relativa (0..1) a restaurar ao trocar Aproximado/Refluxo
+    private var askedStorage = false
+    private fun zoomMax(): Float = if (docIsImage) 16f else ZOOM_MAX
     private var comicFiles = ArrayList<File>() // CBR/CB7 aberto aos poucos: uma imagem extraída por página
     private var comicNames: List<String> = emptyList() // imagem de cada página do CBZ/CBR
     private lateinit var searchBtnRef: Button
@@ -824,7 +831,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 if (e.x > w * 0.25f && e.x < w * 0.75f && e.y > h * TAP_TOP && e.y < h * TAP_BOTTOM) {
                     // dois toques aumentam o zoom um nível em todos os formatos; no PDF espera-se um possível
                     // terceiro toque (que troca Original/Refluxo) antes de aplicar o zoom
-                    if (isPdfDoc()) {
+                    if (isPdfDoc() || docIsOdt) {
                         cancelDblZoom()
                         val r = Runnable { dblZoomPending = null; changeSize(+1) }
                         dblZoomPending = r
@@ -904,7 +911,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     textSp = (textSp * d.scaleFactor).coerceIn(TEXT_MIN, TEXT_MAX)
                     reflowAdapter.applyTextSizeToVisible()
                 } else {
-                    val target = (zoom * pinchFactor * d.scaleFactor).coerceIn(ZOOM_MIN, ZOOM_MAX)
+                    val target = (zoom * pinchFactor * d.scaleFactor).coerceIn(ZOOM_MIN, zoomMax())
                     pinchFactor = target / zoom
                     hScroll.pivotX = d.focusX
                     hScroll.pivotY = d.focusY
@@ -1016,7 +1023,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             tripleArmed = false
-            if (dblZoomPending != null && SystemClock.uptimeMillis() - dblTime < TRIPLE_WINDOW && isPdfDoc() && !overOverlay(ev)) {
+            if (dblZoomPending != null && SystemClock.uptimeMillis() - dblTime < TRIPLE_WINDOW && (isPdfDoc() || docIsOdt) && !overOverlay(ev)) {
                 cancelDblZoom() // terceiro toque: não aplica o zoom dos dois toques
                 tripleArmed = true
             }
@@ -1268,12 +1275,15 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         // sem trocar de página e com zoom: volta à borda da página (direita ou esquerda) em vez de centralizar,
         // para a borda lateral da página não ficar recuada em relação à borda da tela
         val target = when {
-            changed -> pt * l
+            changed -> pt * l + (if (docIsImage) ((l - w) / 2f).coerceAtLeast(0f) else 0f) // fotos entram centralizadas
             l > w + 1f -> if (pt == p) p * l + (l - w) else pt * l
             else -> pt * l + ((l - w) / 2f).coerceAtLeast(0f)
         }
         val finish = {
-            if (changed) {
+            if (changed && docIsImage) {
+                stripStartPage = pt
+                centerImageIfNew()
+            } else if (changed) {
                 stripStartPage = pt
                 // a página pode ainda não estar na lista: repete até o topo da rolagem vertical dela zerar
                 for (d in longArrayOf(0, 80, 200, 450)) {
@@ -1343,6 +1353,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                         snapToNearestPage()
                     }
                     if (alignTarget >= 0) alignToPage(alignTarget)
+                    centerImageIfNew()
                 }
             }
         })
@@ -1697,7 +1708,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     private fun updateLabels() {
-        modeBtn.text = if (docIsEpub) "EPUB: só Refluxo"
+        modeBtn.text = if (docIsOdt) (if (odtApprox) "ODT Modo Refluxo" else "ODT Modo Aproximado")
+        else if (docIsEpub) "EPUB: só Refluxo"
         else if (docIsDoc) "DOC: só Refluxo"
         else if (docIsOdt) "ODT: só Refluxo"
         else if (docIsDocx) "DOCX: só Refluxo"
@@ -1705,12 +1717,14 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         // sem documento aberto: só o botão Abrir, ocupando a linha toda; com documento: Abrir reduzido + demais botões
         val noDoc = currentUri == null
         val isPdf = !docIsComic && !docIsEpub && !docIsDocx && !docIsDoc
-        modeBtn.visibility = if (!noDoc && isPdf) View.VISIBLE else View.GONE // os demais tipos só têm Refluxo
+        modeBtn.visibility = if (!noDoc && (isPdf || docIsOdt)) View.VISIBLE else View.GONE // os demais tipos só têm Refluxo
         themeBtn.visibility = if (noDoc) View.GONE else View.VISIBLE
         for (b in sizeBtns) b.visibility = if (noDoc) View.GONE else View.VISIBLE
         searchBtnRef.visibility = if (noDoc || docIsComic) View.GONE else View.VISIBLE
         swipeBtn.visibility = if (docIsComic && !noDoc) View.VISIBLE else View.GONE
         pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
+        layoutBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: só horizontal
+        settingsBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: sem configurações
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
         pdfSwipeBtn.visibility = if (!noDoc && isPdf && !reflowMode) View.VISIBLE else View.GONE
         pdfSwipeBtn.text = swipeBtn.text
@@ -1753,7 +1767,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun launchPicker() {
         picker.launch(
             arrayOf(
-                "application/pdf", "application/epub+zip", "application/msword",
+                "application/pdf", "application/epub+zip", "application/msword", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml",
                 "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/vnd.oasis.opendocument.text",
@@ -1956,6 +1970,11 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             saveDocSettings()
             reflowAdapter.notifyDataSetChanged()
             updatePageIndicator()
+        } else if (docIsImage) {
+            // fotos: passos proporcionais (o zoom vai bem mais longe)
+            var nz = if (dir > 0) zoom * 1.25f else zoom / 1.25f
+            if (abs(nz - 1f) < 0.08f) nz = 1f
+            setZoom(nz, resources.displayMetrics.widthPixels / 2f)
         } else {
             val sp = snapLevel(zoom * 16f, dir)
             setZoom(sp * ZOOM_UNIT, resources.displayMetrics.widthPixels / 2f)
@@ -1965,7 +1984,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     /** Zoom do modo original: mantém a página em que você está e o ponto focal. */
     private fun setZoom(newZoom: Float, focusX: Float) {
         val old = zoom
-        zoom = newZoom.coerceIn(ZOOM_MIN, ZOOM_MAX)
+        zoom = newZoom.coerceIn(ZOOM_MIN, zoomMax())
         if (zoom == old) return
         saveDocSettings()
 
@@ -2142,7 +2161,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), 0)
         }
-        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Detectar figuras de PDF escaneado no Refluxo", scanFigs) { c ->
+        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc && !docIsOdt) box.addView(row("Detectar figuras de PDF escaneado no Refluxo", scanFigs) { c ->
             scanFigs = c
             prefs.edit().putBoolean(dk("scanFigs"), c).apply()
             updateLabels() // mostra/esconde o botão "Ver página"
@@ -2167,7 +2186,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 saveCenter() // o zoom lembrado leva junto a centralização atual
             }
         })
-        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc) box.addView(row("Lembrar modo PDF", keepMode) { c ->
+        if (!docIsComic && !docIsEpub && !docIsDocx && !docIsDoc && !docIsOdt) box.addView(row("Lembrar modo PDF", keepMode) { c ->
             keepMode = c
             prefs.edit().putBoolean(dk("remM"), c).apply()
             if (c) saveDocSettings()
@@ -2203,6 +2222,10 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     private fun toggleMode() {
+        if (docIsOdt && odtUri != null) {
+            toggleOdt()
+            return
+        }
         if (docIsDocx || docIsEpub) {
             Toast.makeText(
                 this, "${if (docIsComic) "Quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"} só tem o modo Refluxo.", Toast.LENGTH_SHORT
@@ -2224,6 +2247,92 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val x = origScrollX
             hScroll.doOnNextLayout { hScroll.scrollTo(x, 0) }
         }
+    }
+
+    /** ODT: alterna entre o modo Aproximado (PDF gerado) e o Refluxo, mantendo a posição relativa no documento. */
+    private fun toggleOdt() {
+        val base = odtUri ?: return
+        val n = list.adapter?.itemCount ?: 0
+        savePage()
+        pendingFrac = if (n > 0) currentPage().toFloat() / n else -1f
+        pendingPage = -1
+        if (odtApprox) { // vai para o Refluxo
+            odtApprox = false
+            docIsDocx = true
+            reflowMode = true
+            currentUri = base
+        } else { // vai para o Aproximado (o PDF é montado em show)
+            odtApprox = true
+            reflowMode = false
+            currentUri = base
+        }
+        hScroll.scrollTo(0, 0)
+        applyMode()
+        applyTheme()
+        updateLabels()
+        show()
+    }
+
+    private fun applyPendingFrac(count: Int) {
+        if (pendingFrac >= 0f && count > 0) {
+            pendingPage = (pendingFrac * count).toInt().coerceIn(0, count - 1)
+        }
+        pendingFrac = -1f
+    }
+
+    /** Monta (ou reaproveita do cache) o PDF aproximado do ODT e o abre no visualizador do modo Original. */
+    private fun showOdtApprox(uri: Uri, token: Int) {
+        sizes.clear()
+        imageAdapter.notifyDataSetChanged()
+        infoRequested.clear()
+        status.text = "Montando as páginas…"
+        val key = currentKey
+        Thread {
+            try {
+                setLoad(token, 0)
+                val sha = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest(("odt-aprox-v1|$key").toByteArray()).joinToString("") { "%02x".format(it) }
+                val dir = File(cacheDir, "odtpdf")
+                dir.mkdirs()
+                val out = File(dir, "$sha.pdf")
+                if (!(out.exists() && out.length() > 0)) {
+                    val src = File(cacheDir, "odt_src_${System.identityHashCode(this@MainActivity)}.odt")
+                    copyUri(uri, src, token, 0, 20)
+                    val tmp = File(dir, "$sha.tmp")
+                    OdtPdf.build(src, tmp) { p -> setLoad(token, 20 + p * 75 / 100) }
+                    try { out.delete() } catch (_: Throwable) {}
+                    if (!tmp.renameTo(out)) throw IllegalStateException("Não foi possível guardar as páginas")
+                    try { src.delete() } catch (_: Throwable) {}
+                }
+                val cfd = ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY)
+                val count = try {
+                    val pr = PdfRenderer(cfd)
+                    try { pr.pageCount } finally { pr.close() }
+                } finally {
+                    try { cfd.close() } catch (_: Throwable) {}
+                }
+                main.post {
+                    if (token != loadToken) return@post
+                    // a partir daqui o documento é tratado como PDF (modo Original)
+                    docIsDocx = false
+                    reflowMode = false
+                    currentUri = Uri.fromFile(out)
+                    applyPendingFrac(count)
+                    applyMode()
+                    applyTheme()
+                    updateLabels()
+                    showOriginal(currentUri!!, token)
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    if (token != loadToken) return@post
+                    loadPct = -1
+                    refreshLoadIndicator()
+                    status.text = "Não foi possível montar as páginas."
+                    Toast.makeText(this@MainActivity, "Não foi possível montar o modo Aproximado: ${e.message ?: "erro"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     /** Monta a lista conforme o modo (refluxo/original) e o formato (vertical/horizontal). */
@@ -2484,17 +2593,20 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         } else ""
         val line1 = "${zoomTxt}Página $p de $n"
         val extTxt = when {
+            docIsImage -> (comicFiles.getOrNull(currentPage())?.extension?.lowercase()?.ifEmpty { null } ?: currentExt.ifEmpty { "jpg" })
             docIsComic -> currentExt.ifEmpty { "cbz" }
             docIsEpub -> "epub"
             docIsDoc -> "doc"
+            docIsOdt -> "odt"
             docIsDocx -> "docx"
             else -> currentExt.ifEmpty { "pdf" }
         }
-        val shownName = if (currentName.isBlank()) "" else {
+        val dispName = if (docIsImage) (comicFiles.getOrNull(currentPage())?.nameWithoutExtension ?: currentName) else currentName
+        val shownName = if (dispName.isBlank()) "" else {
             val maxLen = 30
             val tail = ".$extTxt"
-            if (currentName.length + tail.length <= maxLen) currentName + tail
-            else currentName.take((maxLen - tail.length - 1).coerceAtLeast(4)).trimEnd() + "…" + tail
+            if (dispName.length + tail.length <= maxLen) dispName + tail
+            else dispName.take((maxLen - tail.length - 1).coerceAtLeast(4)).trimEnd() + "…" + tail
         }
         if (shownName.isEmpty()) {
             pageIndicator.text = line1
@@ -2662,7 +2774,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         cur = cur.coerceIn(0, count - 1)
         val t = (cur + delta).coerceIn(0, count - 1)
         if (t == cur) return
-        if ((docIsComic || !reflowMode) && zoom > 1f) keepBookVerticalPos(cur, t)
+        if ((docIsComic || !reflowMode) && zoom > 1f && !docIsImage) keepBookVerticalPos(cur, t)
         val first = lm().findFirstVisibleItemPosition()
         val v0 = lm().findViewByPosition(first)
         if (v0 != null) {
@@ -2901,10 +3013,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         main.postDelayed(savePageRunnable, 700)
     }
 
+    /** Chave da página lembrada: o ODT tem uma para o modo Aproximado e outra para o Refluxo (as páginas diferem). */
+    private fun pageKey(): String = if (docIsOdt && odtApprox) currentKey + "|ap" else currentKey
+
     private fun savePage(sync: Boolean = false) {
         if (!rememberPage || currentUri == null || pendingPage >= 0) return
         if ((list.adapter?.itemCount ?: 0) == 0 || list.layoutManager == null) return
-        val e = getSharedPreferences("leitor", MODE_PRIVATE).edit().putInt(currentKey, pageToSave())
+        val e = getSharedPreferences("leitor", MODE_PRIVATE).edit().putInt(pageKey(), pageToSave())
         if (sync) e.commit() else e.apply()
     }
 
@@ -2939,10 +3054,16 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         docIsOdt = !docIsComic && (mime == "application/vnd.oasis.opendocument.text" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".odt"))
         if (docIsOdt) docIsDocx = true
+        val imgExtRe = Regex("(?i)\\.(jpg|jpeg|png|gif|webp|avif|svg)$")
+        docIsImage = !docIsComic && !docIsEpub && !docIsDocx && !docIsDoc && !docIsOdt &&
+            (imgExtRe.containsMatchIn(name ?: uri.lastPathSegment ?: "") ||
+                (mime != null && mime.startsWith("image/") && mime != "image/*"))
+        if (docIsImage) docIsComic = true // reaproveita o visualizador e os gestos dos quadrinhos
         val rawName = name ?: uri.lastPathSegment ?: ""
-        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
-        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7)$"), "")
+        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
+        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg)$"), "")
         currentFullName = if (rawName.isBlank()) "" else if (currentExt.isNotEmpty()) rawName else rawName + "." + when {
+            docIsImage -> "jpg"
             docIsComic -> "cbz"
             docIsEpub -> "epub"
             docIsDoc -> "doc"
@@ -3048,6 +3169,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         clearSelection()
         currentUri = uri
         currentKey = docKey(uri)
+        odtUri = if (docIsOdt) uri else null
+        odtApprox = docIsOdt // ODT abre no modo Aproximado
+        pendingFrac = -1f
         if (currentFullName.isNotBlank()) addRecent(uri, currentFullName)
         swipeLock = false
         applySwipeLock()
@@ -3061,9 +3185,12 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         keepNight = dp0.getBoolean(dk("remN"), false)
         keepRot = dp0.getBoolean(dk("remR"), false)
         scanFigs = dp0.getBoolean(dk("scanFigs"), true)
+        if (docIsImage) { // fotos: sem configurações lembradas
+            rememberPage = false; keepZoom = false; keepMode = false; keepLayout = false; keepNight = false; keepRot = false
+        }
         rotation = if (keepRot) dp0.getInt(dk("rot"), 0).coerceIn(0, 3) else 0
         applyRotation()
-        pendingPage = if (rememberPage) dp0.getInt(currentKey, -1) else -1
+        pendingPage = if (rememberPage) dp0.getInt(pageKey(), -1) else -1
         if (pagesUri != uri) {
             pages.clear()
             reflowTargets.clear()
@@ -3074,8 +3201,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         origScrollX = if (keepZoom) dp0.getInt(dk("scrollX"), 0).coerceAtLeast(0) else 0
         // aplica os ajustes lembrados deste PDF (ou o padrão)
         val savedReflow = keepMode && dp0.getBoolean(dk("reflow"), false)
-        val newReflow = !docIsComic && (docIsEpub || docIsDocx || savedReflow)
-        val newLayout = if (keepLayout) dp0.getInt(dk("layout"), 1).coerceIn(0, 1) else 1
+        val newReflow = !docIsComic && !(docIsOdt && odtApprox) && (docIsEpub || docIsDocx || savedReflow)
+        val newLayout = if (keepLayout && !docIsImage) dp0.getInt(dk("layout"), 1).coerceIn(0, 1) else 1
         val newZoom = if (keepZoom) dp0.getFloat(dk("zoom"), 1f).coerceIn(ZOOM_MIN, ZOOM_MAX) else 1f
         val newText = if (keepZoom) dp0.getFloat(dk("textSp"), TEXT_DEFAULT).coerceIn(TEXT_MIN, TEXT_MAX) else TEXT_DEFAULT
         val newNight = keepNight && dp0.getBoolean(dk("night"), false)
@@ -3110,6 +3237,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val t0 = SystemClock.uptimeMillis()
         closeRenderer()
         if (docIsComic) showComic(uri, token)
+        else if (docIsOdt && odtApprox) showOdtApprox(uri, token)
         else if (docIsEpub || docIsDocx) showEpub(uri, token)
         else if (reflowMode) showReflow(uri, token) else showOriginal(uri, token)
     }
@@ -3418,6 +3546,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             reflowAdapter.notifyDataSetChanged()
             status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"}"
             loadPct = -1
+            applyPendingFrac(pages.size)
             restorePending()
             pendingPage = -1
             updatePageIndicator()
@@ -3464,6 +3593,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"}"
                     pagesComplete = true
                     loadPct = -1
+                    applyPendingFrac(pages.size)
                     restorePending()
                     pendingPage = -1
                     updatePageIndicator()
@@ -4113,6 +4243,10 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     /** CBZ/CBR: abre as imagens como páginas do visualizador do modo Original (zoom, pinça e arrasto iguais). */
     private fun showComic(uri: Uri, token: Int) {
+        if (docIsImage) {
+            showImages(uri, token)
+            return
+        }
         comicFiles = ArrayList()
         comicNames = emptyList()
         sizes.clear()
@@ -4844,6 +4978,10 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     private fun updateTiles() {
         if (reflowMode || scaling || currentUri == null) return
+        if (docIsImage) {
+            updateImageTiles()
+            return
+        }
         val r = renderer ?: return
         for (i in 0 until list.childCount) {
             val h = list.getChildViewHolder(list.getChildAt(i)) as? ImageAdapter.ImgVH ?: continue
@@ -4903,6 +5041,188 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 main.post {
                     if (h.boundPos == pos && img.width == dw && img.height == dh) {
                         img.setTile(done, vw, vh, vis, key)
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ fotos soltas
+
+    /** Foto aberta: as demais fotos da mesma pasta viram as "páginas" (ordem crescente dos nomes). */
+    private fun showImages(uri: Uri, token: Int) {
+        comicFiles = ArrayList()
+        comicNames = emptyList()
+        sizes.clear()
+        imageAdapter.notifyDataSetChanged()
+        infoRequested.clear()
+        imgLastPage = -1
+        status.text = "Abrindo…"
+        Thread {
+            android.os.Process.setThreadPriority(9)
+            try {
+                setLoad(token, 0)
+                val old = epubZip
+                epubZip = null
+                try { old?.close() } catch (_: Throwable) {}
+                var files: List<File>? = null
+                var idx = 0
+                var needAccess = false
+                val real = ImageFiles.realFile(this@MainActivity, uri)
+                if (real != null) {
+                    val all = try { real.parentFile?.listFiles() } catch (_: Throwable) { null }
+                    if (all != null) {
+                        val l = all.filter { it.isFile && ImageFiles.isImageName(it.name) }
+                            .sortedWith { a, b -> ComicBook.natural.compare(a.name, b.name) }
+                        val i = l.indexOfFirst { it.absolutePath == real.absolutePath }
+                        if (l.isNotEmpty() && i >= 0) { files = l; idx = i }
+                    } else if (real.exists() && !ImageFiles.hasAllFilesAccess(this@MainActivity)) {
+                        needAccess = true
+                    }
+                    if (files == null && real.canRead()) files = listOf(real)
+                }
+                if (files == null) {
+                    val f = File(cacheDir, "img_one_${System.identityHashCode(this@MainActivity)}.${currentExt.ifEmpty { "jpg" }}")
+                    copyUri(uri, f, token, 0, 90)
+                    files = listOf(f)
+                    idx = 0
+                }
+                val list0: List<File> = files
+                val first = ImageFiles.size(list0[idx]) ?: intArrayOf(1000, 1500)
+                main.post {
+                    if (token != loadToken) return@post
+                    comicFiles = ArrayList(list0)
+                    for (k in list0.indices) sizes.add(first)
+                    imageAdapter.notifyDataSetChanged()
+                    status.text = "${list0.size} fotos"
+                    loadPct = if (list0.size > 1) 20 else -1
+                    refreshLoadIndicator()
+                    pendingPage = idx
+                    imgLastPage = idx
+                    restorePending()
+                    pendingPage = -1
+                    updatePageIndicator()
+                    if (needAccess) askStorageAccess()
+                }
+                // mede as demais, das mais próximas da foto aberta para as mais distantes
+                val order = ArrayList<Int>()
+                for (d in 1 until list0.size) {
+                    if (idx + d < list0.size) order.add(idx + d)
+                    if (idx - d >= 0) order.add(idx - d)
+                }
+                var diffs = ArrayList<IntArray>()
+                for ((n, i) in order.withIndex()) {
+                    if (token != loadToken) return@Thread
+                    val d = ImageFiles.size(list0[i]) ?: intArrayOf(1000, 1500)
+                    if (d[0] != first[0] || d[1] != first[1]) diffs.add(intArrayOf(i, d[0], d[1]))
+                    if (n % 8 == 7 || n == order.size - 1) {
+                        setLoad(token, 20 + (80L * (n + 1) / order.size).toInt())
+                        val batch = diffs
+                        diffs = ArrayList()
+                        main.post {
+                            if (token != loadToken) return@post
+                            for (x in batch) {
+                                if (x[0] < sizes.size) {
+                                    sizes[x[0]] = intArrayOf(x[1], x[2])
+                                    imageAdapter.notifyItemChanged(x[0])
+                                }
+                            }
+                        }
+                    }
+                }
+                main.post {
+                    if (token != loadToken) return@post
+                    loadPct = -1
+                    refreshLoadIndicator()
+                }
+            } catch (e: Throwable) {
+                main.post {
+                    if (token != loadToken) return@post
+                    loadPct = -1
+                    refreshLoadIndicator()
+                    status.text = "Não foi possível abrir a foto."
+                    Toast.makeText(this@MainActivity, "Não foi possível abrir a foto: ${e.message ?: "erro"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    /** Sem acesso à pasta: pergunta uma vez se o usuário quer permitir para trocar de foto. */
+    private fun askStorageAccess() {
+        if (askedStorage) return
+        askedStorage = true
+        AlertDialog.Builder(this)
+            .setTitle("Trocar de foto")
+            .setMessage("Para passar para as outras fotos da pasta, o aplicativo precisa de permissão para acessar os arquivos. Permitir agora? Depois de permitir, abra a foto de novo.")
+            .setPositiveButton("Permitir") { _, _ ->
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                        } catch (_: Throwable) {
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                    } else {
+                        requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 77)
+                    }
+                } catch (_: Throwable) {}
+            }
+            .setNegativeButton("Agora não", null)
+            .show()
+    }
+
+    /** Foto que acabou de entrar (deslize ou toque lateral) com zoom: aparece centralizada, sem herdar a posição da anterior. */
+    private fun centerImageIfNew() {
+        if (!docIsImage || list.adapter?.itemCount == 0) return
+        val p = currentPage()
+        if (p == imgLastPage) return
+        imgLastPage = p
+        if (zoom <= 1f) return
+        for (d in longArrayOf(0, 80, 200, 450)) {
+            list.postDelayed({
+                if (!docIsImage || currentPage() != p) return@postDelayed
+                val cx = ((listWidth - hScroll.width) / 2).coerceAtLeast(0)
+                if (hScroll.scrollX != cx) hScroll.scrollTo(cx, 0)
+                val sv = lm().findViewByPosition(p) as? ScrollView
+                val c = sv?.getChildAt(0)
+                if (sv != null && c != null) sv.scrollTo(0, ((c.height - sv.height) / 2).coerceAtLeast(0))
+            }, d)
+        }
+    }
+
+    /** Zoom alto em fotos: redesenha só a parte visível na resolução total. */
+    private fun updateImageTiles() {
+        for (i in 0 until list.childCount) {
+            val h = list.getChildViewHolder(list.getChildAt(i)) as? ImageAdapter.ImgVH ?: continue
+            val img = h.img
+            val pos = h.boundPos
+            if (pos < 0 || pos >= sizes.size) continue
+            val dw = img.width
+            val dh = img.height
+            if (dw <= 0 || dh <= 0) continue
+            val base = (img.drawable as? BitmapDrawable)?.bitmap ?: continue
+            if (base.width >= dw - 8) {
+                if (img.tileKey.isNotEmpty()) img.setTile(null, 0, 0, null, "")
+                continue
+            }
+            val file = comicFiles.getOrNull(pos) ?: continue
+            val vis = Rect()
+            if (!img.getLocalVisibleRect(vis) || vis.width() < 8 || vis.height() < 8) continue
+            val key = "$pos|$dw|${vis.left},${vis.top},${vis.right},${vis.bottom}"
+            if (key == img.tileKey) continue
+            val sz = sizes[pos]
+            val src = RectF(
+                vis.left.toFloat() * sz[0] / dw, vis.top.toFloat() * sz[1] / dh,
+                vis.right.toFloat() * sz[0] / dw, vis.bottom.toFloat() * sz[1] / dh
+            )
+            val vw = vis.width()
+            val vh = vis.height()
+            renderExec.execute {
+                if (h.boundPos != pos) return@execute
+                val out = ImageFiles.decodeRegion(file, sz, src, vw, vh) ?: return@execute
+                main.post {
+                    if (h.boundPos == pos && img.width == dw && img.height == dh && docIsImage) {
+                        img.setTile(out, out.width, out.height, vis, key)
                     }
                 }
             }
@@ -5196,15 +5516,23 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 if (styled) {
                     for (f in pt.fmts) {
                         if (f.start < 0 || f.end <= f.start || f.end > content.length) continue
-                        val what: Any = when (f.kind) {
-                            0 -> android.text.style.StyleSpan(android.graphics.Typeface.BOLD)
-                            1 -> android.text.style.StyleSpan(android.graphics.Typeface.ITALIC)
-                            2 -> android.text.style.UnderlineSpan()
-                            3 -> android.text.style.RelativeSizeSpan(f.value)
-                            4 -> android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER)
-                            else -> android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_OPPOSITE)
+                        val whats: List<Any> = when (f.kind) {
+                            0 -> listOf(android.text.style.StyleSpan(android.graphics.Typeface.BOLD))
+                            1 -> listOf(android.text.style.StyleSpan(android.graphics.Typeface.ITALIC))
+                            2 -> listOf(android.text.style.UnderlineSpan())
+                            3 -> listOf(android.text.style.RelativeSizeSpan(f.value))
+                            4 -> listOf(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_CENTER))
+                            // ODT: comentário = fonte monoespaçada roxa; inserção = azul sublinhado; apagado = vermelho riscado
+                            6 -> listOf(
+                                android.text.style.TypefaceSpan("monospace"),
+                                ForegroundColorSpan(Color.parseColor("#9A62D8")),
+                                android.text.style.RelativeSizeSpan(0.92f)
+                            )
+                            7 -> listOf(ForegroundColorSpan(Color.parseColor("#2F86D6")), android.text.style.UnderlineSpan())
+                            8 -> listOf(ForegroundColorSpan(Color.parseColor("#D8483B")), android.text.style.StrikethroughSpan())
+                            else -> listOf(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_OPPOSITE))
                         }
-                        ss.setSpan(what, f.start, f.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        for (what in whats) ss.setSpan(what, f.start, f.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
                 }
                 for (s in pt.spans) {
@@ -5420,6 +5748,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val hit = bmpCache.get(key)
             if (hit != null) {
                 h.img.setImageBitmap(hit)
+                if (docIsImage) scheduleTiles()
                 return
             }
             val cf = comicFiles.getOrNull(position)
@@ -5433,7 +5762,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     var sample = 1
                     while (srcW / (sample * 2) >= renderW) sample *= 2
                     val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-                    if (cf != null) {
+                    if (cf != null && docIsImage) {
+                        ImageFiles.decodeSized(cf, renderW, sz)
+                    } else if (cf != null) {
                         android.graphics.BitmapFactory.decodeFile(cf.path, o)
                     } else {
                         val e = zip!!.getEntry(name) ?: throw IllegalStateException()
@@ -5444,7 +5775,12 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 }
                 val done = bmp ?: return@execute
                 bmpCache.put(key, done)
-                main.post { if (h.boundPos == position) h.img.setImageBitmap(done) }
+                main.post {
+                    if (h.boundPos == position) {
+                        h.img.setImageBitmap(done)
+                        if (docIsImage) scheduleTiles()
+                    }
+                }
             }
         }
 
