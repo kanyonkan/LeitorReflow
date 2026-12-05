@@ -5068,6 +5068,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 var files: List<File>? = null
                 var idx = 0
                 var needAccess = false
+                var why = ""
                 val real = ImageFiles.realFile(this@MainActivity, uri)
                 if (real != null) {
                     val all = try { real.parentFile?.listFiles() } catch (_: Throwable) { null }
@@ -5076,11 +5077,17 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                             .sortedWith { a, b -> ComicBook.natural.compare(a.name, b.name) }
                         val i = l.indexOfFirst { it.absolutePath == real.absolutePath }
                         if (l.isNotEmpty() && i >= 0) { files = l; idx = i }
-                    } else if (real.exists() && !ImageFiles.hasAllFilesAccess(this@MainActivity)) {
-                        needAccess = true
+                    }
+                    if (files == null) {
+                        // sem a permissão a pasta aparece vazia (ou nula): pede o acesso
+                        if (!ImageFiles.hasAllFilesAccess(this@MainActivity)) {
+                            needAccess = true
+                            why = "sem permissão de acesso aos arquivos"
+                        } else why = "não foi possível listar a pasta"
                     }
                     if (files == null && real.canRead()) files = listOf(real)
-                }
+                } else why = "o aplicativo de origem não informou a pasta da foto (abra pelo botão Abrir, escolhendo a foto no armazenamento do aparelho)"
+
                 if (files == null) {
                     val f = File(cacheDir, "img_one_${System.identityHashCode(this@MainActivity)}.${currentExt.ifEmpty { "jpg" }}")
                     copyUri(uri, f, token, 0, 90)
@@ -5103,6 +5110,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     pendingPage = -1
                     updatePageIndicator()
                     if (needAccess) askStorageAccess()
+                    if (list0.size == 1 && why.isNotEmpty()) {
+                        Toast.makeText(this@MainActivity, "Só esta foto foi aberta: $why.", Toast.LENGTH_LONG).show()
+                    }
                 }
                 // mede as demais, das mais próximas da foto aberta para as mais distantes
                 val order = ArrayList<Int>()
