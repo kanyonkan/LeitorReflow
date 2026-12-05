@@ -406,7 +406,7 @@ class MainActivity : AppCompatActivity() {
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
         val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão acima duas vezes.
 
-Arquivos suportados: PDF, EPUB, DOCX, DOC, CBZ, CBR, CB7
+Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, CBZ, CBR, CB7
 
 Botões do Menu superior: Os botões mudam conforme o tipo de arquivo e modalidade de leitura.
 
@@ -457,6 +457,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var pagesComplete = false
     private var docIsEpub = false // arquivo aberto é EPUB (só Refluxo, sem modo Original)
     private var docIsDocx = false // arquivo aberto é DOCX (também vale para DOC: mesmo comportamento)
+    private var docIsOdt = false // arquivo aberto é ODT (também conta como docIsDocx: mesmo comportamento)
     private var docIsDoc = false // arquivo aberto é DOC
     private var docIsComic = false // arquivo aberto é CBZ/CBR (quadrinhos: usa o visualizador do modo Original)
     private var comicFiles = ArrayList<File>() // CBR/CB7 aberto aos poucos: uma imagem extraída por página
@@ -1424,7 +1425,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         rowTwo = row2
 
         status = TextView(this).apply {
-            text = "Toque em Abrir e escolha um PDF, DOC, DOCX, EPUB, CBZ, CBR ou CB7."
+            text = "Toque em Abrir e escolha um PDF, DOC, DOCX, ODT, EPUB, CBZ, CBR ou CB7."
             textSize = 13f
             setPadding(dp(10), dp(6), dp(10), dp(2))
         }
@@ -1698,6 +1699,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun updateLabels() {
         modeBtn.text = if (docIsEpub) "EPUB: só Refluxo"
         else if (docIsDoc) "DOC: só Refluxo"
+        else if (docIsOdt) "ODT: só Refluxo"
         else if (docIsDocx) "DOCX: só Refluxo"
         else if (reflowMode) "PDF Modo Original" else "PDF Modo Refluxo"
         // sem documento aberto: só o botão Abrir, ocupando a linha toda; com documento: Abrir reduzido + demais botões
@@ -1754,6 +1756,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 "application/pdf", "application/epub+zip", "application/msword",
                 "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.oasis.opendocument.text",
                 "application/octet-stream"
             )
         )
@@ -1882,7 +1885,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             setPadding(0, 0, 0, dp(10))
         })
         box.addView(TextView(this).apply {
-            text = "Últimos 10 documentos abertos (toque em um nome para abri-lo):"
+            text = "Últimos 10 documentos abertos:"
             textSize = 12f
             alpha = 0.7f
             setTextColor(fg)
@@ -2202,7 +2205,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun toggleMode() {
         if (docIsDocx || docIsEpub) {
             Toast.makeText(
-                this, "${if (docIsComic) "Quadrinhos" else if (docIsDoc) "DOC" else if (docIsDocx) "DOCX" else "EPUB"} só tem o modo Refluxo.", Toast.LENGTH_SHORT
+                this, "${if (docIsComic) "Quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"} só tem o modo Refluxo.", Toast.LENGTH_SHORT
             ).show()
             return
         }
@@ -2933,13 +2936,17 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         docIsDoc = mime == "application/msword" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".doc")
         if (docIsDoc) docIsDocx = true
+        docIsOdt = !docIsComic && (mime == "application/vnd.oasis.opendocument.text" ||
+            (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".odt"))
+        if (docIsOdt) docIsDocx = true
         val rawName = name ?: uri.lastPathSegment ?: ""
-        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
-        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$"), "")
+        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
+        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|odt|cbz|cbr|cb7)$"), "")
         currentFullName = if (rawName.isBlank()) "" else if (currentExt.isNotEmpty()) rawName else rawName + "." + when {
             docIsComic -> "cbz"
             docIsEpub -> "epub"
             docIsDoc -> "doc"
+            docIsOdt -> "odt"
             docIsDocx -> "docx"
             else -> "pdf"
         }
@@ -3409,7 +3416,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun showEpub(uri: Uri, token: Int) {
         if (pagesUri == uri && pagesComplete) {
             reflowAdapter.notifyDataSetChanged()
-            status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsDocx) "DOCX" else "EPUB"}"
+            status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"}"
             loadPct = -1
             restorePending()
             pendingPage = -1
@@ -3446,7 +3453,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     val r = DocBook.load(f, iz)
                     if (iz.exists() && iz.length() > 0) zipSrc = iz // figuras extraídas do .doc
                     r
-                } else if (docIsDocx) DocxBook.load(f) else EpubBook.load(f)
+                } else if (docIsOdt) OdtBook.load(f) else if (docIsDocx) DocxBook.load(f) else EpubBook.load(f)
                 epubZip = try { java.util.zip.ZipFile(zipSrc) } catch (_: Throwable) { null } // .doc não é zip
                 main.post {
                     if (token != loadToken) return@post
@@ -3454,7 +3461,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     reflowTargets.addAll(book.targets)
                     for (p in book.pages) pages.add(PageText(p.text, p.spans, true, p.image, p.fmts))
                     reflowAdapter.notifyDataSetChanged()
-                    status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsDocx) "DOCX" else "EPUB"}"
+                    status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else "EPUB"}"
                     pagesComplete = true
                     loadPct = -1
                     restorePending()
