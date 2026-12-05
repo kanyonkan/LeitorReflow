@@ -545,6 +545,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var currentKey = ""
     private var currentName = ""
     private var currentExt = ""
+    private var currentFullName = ""
     private var pendingPage = -1
     private val backStack = ArrayList<Int>()
     private var lastLinkTap = 0L
@@ -1714,20 +1715,32 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         applySwipeLock()
         rowTwo.visibility = if (noDoc) View.GONE else View.VISIBLE
         centerBtnRef.visibility = if (reflowMode) View.GONE else View.VISIBLE // só PDF Original, CBZ e CBR
-        openBtn.text = if (noDoc) "Toque aqui para abrir documentos. Toque duplo: instruções" else "Abrir"
-        openBtn.maxLines = if (noDoc) 2 else 1
+        if (noDoc) {
+            openBtn.text = openBtnStartText()
+            openBtn.maxLines = 3
+            openBtn.setLineSpacing(dp(3).toFloat(), 1f)
+            openBtn.setPadding(dp(12), dp(3), dp(8), 0) // o espaço extra da última linha compensa a base
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(openBtn, 9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        } else {
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeWithDefaults(openBtn, androidx.core.widget.TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
+            openBtn.text = "Abrir"
+            openBtn.maxLines = 1
+            openBtn.setLineSpacing(0f, 1f)
+            openBtn.setPadding(dp(4), 0, dp(4), 0)
+        }
         openBtn.minHeight = openBtnMinH
         openBtn.minimumHeight = openBtnMinH
-        openBtn.textSize = 13f
+        if (!noDoc) openBtn.textSize = 13f
         openBtn.setTypeface(null, if (noDoc) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         (openBtn.layoutParams as LinearLayout.LayoutParams).apply {
             weight = 1f
             topMargin = 0
             // tela inicial: altura fixa (o dobro do que era) e a linha inteira um pouco mais abaixo
-            height = if (noDoc) dp(72) else ViewGroup.LayoutParams.WRAP_CONTENT
+            height = if (noDoc) dp(100) else ViewGroup.LayoutParams.WRAP_CONTENT
         }
         rowOne.setPadding(0, if (noDoc) dp(24) else 0, 0, 0)
-        openBtn.gravity = Gravity.CENTER // texto centrado também na vertical
+        // tela inicial: três linhas à esquerda, centradas na altura; depois, "Abrir" centrado
+        openBtn.gravity = if (noDoc) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
         openBtn.includeFontPadding = false
         styleOpenBtn()
         openBtn.requestLayout()
@@ -1747,26 +1760,49 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     private var instrPanel: ScrollView? = null
-    private var openClickPending: Runnable? = null
+    private var openTaps = 0
+    private var openRunnable: Runnable? = null
 
-    /** Um toque em Abrir: gerenciador de arquivos (ou fecha as instruções); dois toques rápidos: instruções. */
+    /** Texto do botão da tela inicial: três linhas, com a primeira expressão de cada uma colorida. */
+    private fun openBtnStartText(): CharSequence {
+        val lines = listOf(
+            Triple("Toque aqui", " para abrir documentos. Ou,", Color.parseColor("#1B4DB3")),
+            Triple("Toque duplo", " = abre instruções.", Color.parseColor("#1B7A34")),
+            Triple("Toque triplo", " = lista os últimos 10 documentos abertos.", Color.parseColor("#E07000"))
+        )
+        val sb = android.text.SpannableStringBuilder()
+        for ((i, l) in lines.withIndex()) {
+            if (i > 0) sb.append('\n')
+            val s = sb.length
+            sb.append(l.first)
+            sb.setSpan(ForegroundColorSpan(l.third), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append(l.second)
+        }
+        sb.setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sb
+    }
+
+    /** Um toque: gerenciador de arquivos (ou fecha a janela aberta); dois: instruções; três: últimos documentos. */
     private fun onOpenClick() {
         if (instrPanel != null) {
             hideInstructions()
             return
         }
-        val p = openClickPending
-        if (p != null) {
-            openBtn.removeCallbacks(p)
-            openClickPending = null
-            showInstructions()
+        openTaps++
+        openRunnable?.let { openBtn.removeCallbacks(it) }
+        openRunnable = null
+        if (openTaps >= 3) {
+            openTaps = 0
+            showRecentDocs()
             return
         }
         val r = Runnable {
-            openClickPending = null
-            launchPicker()
+            val n = openTaps
+            openTaps = 0
+            openRunnable = null
+            if (n == 1) launchPicker() else showInstructions()
         }
-        openClickPending = r
+        openRunnable = r
         openBtn.postDelayed(r, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
     }
 
@@ -1775,10 +1811,10 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         instrPanel = null
     }
 
-    private fun showInstructions() {
+    /** Janela logo abaixo do menu (instruções ou lista de documentos); o botão Abrir continua tocável. */
+    private fun showPanel(content: View) {
         hideInstructions()
         if (!barVisible) toggleBar()
-        val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
         val bg = if (night) Color.parseColor("#1E1E1E") else Color.parseColor("#FAF8F3")
         val maxH = (resources.displayMetrics.heightPixels * 0.7f).toInt()
         val sv = object : ScrollView(this) {
@@ -1788,18 +1824,91 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         sv.setBackgroundColor(bg)
         sv.isClickable = true // consome os toques: não passam para a página
-        sv.addView(TextView(this).apply {
-            text = INSTRUCTIONS
-            textSize = 14f
-            setTextColor(fg)
-            setPadding(dp(16), dp(12), dp(16), dp(16))
-        })
+        sv.addView(content)
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
         )
         lp.topMargin = bar.bottom
         root.addView(sv, lp)
         instrPanel = sv
+    }
+
+    private fun showInstructions() {
+        val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
+        showPanel(TextView(this).apply {
+            text = INSTRUCTIONS
+            textSize = 14f
+            setTextColor(fg)
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        })
+    }
+
+    // ---- últimos documentos abertos ----
+    private fun recentList(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        try {
+            val arr = org.json.JSONArray(getSharedPreferences("leitor", MODE_PRIVATE).getString("recentDocs", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(Pair(o.getString("u"), o.getString("n")))
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    /** O último aberto vai para o topo; passando de 10, o mais antigo sai. */
+    private fun addRecent(uri: Uri, fullName: String) {
+        try {
+            val list = recentList().filter { it.first != uri.toString() }.toMutableList()
+            list.add(0, Pair(uri.toString(), fullName))
+            val arr = org.json.JSONArray()
+            for (p in list.take(10)) arr.put(org.json.JSONObject().put("u", p.first).put("n", p.second))
+            getSharedPreferences("leitor", MODE_PRIVATE).edit().putString("recentDocs", arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showRecentDocs() {
+        val fg = if (night) Color.parseColor("#D6D3CB") else Color.parseColor("#1B1B1B")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        box.addView(TextView(this).apply {
+            text = "Para abrir arquivos e fechar esta janela: toque no botão acima duas vezes. Ou, toque em um item da lista abaixo"
+            textSize = 14f
+            setTextColor(fg)
+            setPadding(0, 0, 0, dp(10))
+        })
+        box.addView(TextView(this).apply {
+            text = "Últimos 10 documentos abertos (toque em um nome para abri-lo):"
+            textSize = 12f
+            alpha = 0.7f
+            setTextColor(fg)
+            setPadding(0, 0, 0, dp(6))
+        })
+        val items = recentList()
+        if (items.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "Nenhum documento aberto ainda."
+                textSize = 14f
+                setTextColor(fg)
+            })
+        }
+        for ((i, p) in items.withIndex()) {
+            box.addView(TextView(this).apply {
+                text = "${i + 1}. ${p.second}" // nome inteiro, com a extensão
+                textSize = 14f
+                setTextColor(fg)
+                setPadding(0, dp(6), 0, dp(6))
+                setOnClickListener {
+                    hideInstructions()
+                    chooseWhereToOpen(Uri.parse(p.first))
+                }
+            })
+        }
+        showPanel(box)
     }
 
     private fun toggleBar() {
@@ -2827,6 +2936,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val rawName = name ?: uri.lastPathSegment ?: ""
         currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
         currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|cbz|cbr|cb7)$"), "")
+        currentFullName = if (rawName.isBlank()) "" else if (currentExt.isNotEmpty()) rawName else rawName + "." + when {
+            docIsComic -> "cbz"
+            docIsEpub -> "epub"
+            docIsDoc -> "doc"
+            docIsDocx -> "docx"
+            else -> "pdf"
+        }
         // o nome do PDF aparece na lista de apps recentes, para distinguir as janelas
         try { setTaskDescription(android.app.ActivityManager.TaskDescription(currentName)) } catch (_: Throwable) {}
         return "pg_" + (name ?: uri.toString()) + "|" + size
@@ -2925,6 +3041,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         clearSelection()
         currentUri = uri
         currentKey = docKey(uri)
+        if (currentFullName.isNotBlank()) addRecent(uri, currentFullName)
         swipeLock = false
         applySwipeLock()
         backStack.clear()
