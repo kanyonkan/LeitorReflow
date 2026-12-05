@@ -466,6 +466,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var odtApprox = false // ODT: true = modo Aproximado (padrão), false = Refluxo
     private var pendingFrac = -1f // posição relativa (0..1) a restaurar ao trocar Aproximado/Refluxo
     private var askedStorage = false
+    private var imgErrShown = false
     private fun zoomMax(): Float = if (docIsImage) 16f else ZOOM_MAX
     private var comicFiles = ArrayList<File>() // CBR/CB7 aberto aos poucos: uma imagem extraída por página
     private var comicNames: List<String> = emptyList() // imagem de cada página do CBZ/CBR
@@ -5796,7 +5797,15 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 } catch (_: Throwable) {
                     null
                 }
-                val done = bmp ?: return@execute
+                val done = bmp
+                if (done == null) {
+                    if (docIsImage && !imgErrShown) {
+                        imgErrShown = true
+                        val msg = ImageFiles.lastError
+                        main.post { Toast.makeText(this@MainActivity, "Não foi possível desenhar a foto: $msg", Toast.LENGTH_LONG).show() }
+                    }
+                    return@execute
+                }
                 bmpCache.put(key, done)
                 main.post {
                     if (h.boundPos == position) {

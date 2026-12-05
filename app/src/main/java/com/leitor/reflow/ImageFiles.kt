@@ -31,6 +31,8 @@ object ImageFiles {
         return exts.any { l.endsWith(".$it") }
     }
 
+    @Volatile var lastError = ""
+
     fun isSvg(f: File) = f.name.lowercase().endsWith(".svg")
 
     /** Caminho real do arquivo no armazenamento (para listar as outras fotos da pasta), ou null. */
@@ -191,15 +193,23 @@ object ImageFiles {
             }
             val b0 = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.path, b0)
-            if (b0.outWidth <= 0) return null
+            if (b0.outWidth <= 0) {
+                lastError = "sem tamanho em ${f.path} (existe=${f.exists()}, legível=${f.canRead()}, bytes=${f.length()})"
+                return null
+            }
             val rot = if (f.name.lowercase().endsWith(".gif")) 0 else orientation(f)
             val dispW = if (rot == 90 || rot == 270) b0.outHeight else b0.outWidth
             var sample = 1
             while (dispW / (sample * 2) >= renderW) sample *= 2
             val o = BitmapFactory.Options().apply { inSampleSize = sample }
-            val b = BitmapFactory.decodeFile(f.path, o) ?: return null
+            val b = BitmapFactory.decodeFile(f.path, o)
+            if (b == null) {
+                lastError = "não leu ${f.path} (existe=${f.exists()}, legível=${f.canRead()}, bytes=${f.length()}, largura=${b0.outWidth})"
+                return null
+            }
             return rotate(b, rot)
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            lastError = "${f.path}: $e"
             return null
         }
     }
