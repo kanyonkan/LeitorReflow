@@ -17,6 +17,7 @@ import android.provider.MediaStore
 import com.caverock.androidsvg.SVG
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 
 /**
  * Fotos soltas (JPG/JPEG, PNG, GIF, WebP, AVIF e SVG): lista as fotos da pasta, mede, decodifica já reduzida
@@ -32,6 +33,45 @@ object ImageFiles {
     }
 
     @Volatile var lastError = ""
+    lateinit var appCtx: Context
+    private val uriMap = java.util.concurrent.ConcurrentHashMap<String, Uri>()
+    private val resolved = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    @Suppress("DEPRECATION")
+    private fun queryUri(f: File): Uri? = try {
+        val base = MediaStore.Files.getContentUri("external")
+        appCtx.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), MediaStore.MediaColumns.DATA + "=?", arrayOf(f.path), null)?.use {
+            if (it.moveToFirst()) ContentUris.withAppendedId(base, it.getLong(0)) else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * Cartão de memória e pastas protegidas: o Android lista o arquivo mas não deixa abri-lo pelo caminho.
+     * Nesse caso lê pelo índice de mídia e guarda uma cópia temporária, que é a que se decodifica.
+     */
+    fun resolve(f: File): File {
+        if (f.canRead()) return f
+        resolved[f.path]?.let { if (it.exists() && it.length() > 0) return it }
+        try {
+            val uri = uriMap[f.path] ?: queryUri(f) ?: return f
+            val dir = File(appCtx.cacheDir, "imgcache")
+            dir.mkdirs()
+            val all = dir.listFiles()
+            if (all != null && all.size > 40) all.sortedBy { it.lastModified() }.take(20).forEach { it.delete() }
+            val out = File(dir, "${Math.abs(f.path.hashCode())}_${f.length()}.${f.extension.lowercase()}")
+            if (!out.exists() || out.length() == 0L) {
+                appCtx.contentResolver.openInputStream(uri)?.use { i -> FileOutputStream(out).use { o -> i.copyTo(o) } }
+                    ?: return f
+            }
+            resolved[f.path] = out
+            return out
+        } catch (e: Throwable) {
+            lastError = "cópia de ${f.path}: $e"
+            return f
+        }
+    }
 
     fun isSvg(f: File) = f.name.lowercase().endsWith(".svg")
 
@@ -88,12 +128,15 @@ object ImageFiles {
             val uri = MediaStore.Files.getContentUri("external")
             val base = dir.path.trimEnd('/') + "/"
             ctx.contentResolver.query(
-                uri, arrayOf(MediaStore.MediaColumns.DATA), MediaStore.MediaColumns.DATA + " LIKE ?",
+                uri, arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns._ID), MediaStore.MediaColumns.DATA + " LIKE ?",
                 arrayOf(base.replace("_", "\\_").replace("%", "\\%") + "%"), null
             )?.use { c ->
                 while (c.moveToNext()) {
                     val path = c.getString(0) ?: continue
-                    if (path.length > base.length && path.indexOf('/', base.length) < 0) out.add(File(path))
+                    if (path.length > base.length && path.indexOf('/', base.length) < 0) {
+                        out.add(File(path))
+                        uriMap[path] = ContentUris.withAppendedId(uri, c.getLong(1))
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -138,7 +181,8 @@ object ImageFiles {
     }
 
     /** Tamanho com que a foto aparece (já com a orientação); SVG: tamanho de referência (a maior lado = 2000). */
-    fun size(f: File): IntArray? {
+    fun size(f0: File): IntArray? {
+        val f = resolve(f0)
         try {
             if (isSvg(f)) {
                 val svg = FileInputStream(f).use { SVG.getFromInputStream(it) }
@@ -184,7 +228,8 @@ object ImageFiles {
     }
 
     /** A foto inteira reduzida para cerca de [renderW] pixels de largura. */
-    fun decodeSized(f: File, renderW: Int, sz: IntArray): Bitmap? {
+    fun decodeSized(f0: File, renderW: Int, sz: IntArray): Bitmap? {
+        val f = resolve(f0)
         try {
             if (isSvg(f)) {
                 val w = renderW.coerceAtLeast(1)
@@ -218,7 +263,8 @@ object ImageFiles {
      * Um pedaço da foto em resolução máxima. [r] é o trecho na escala de [sz] (tamanho da foto com orientação);
      * o resultado tem cerca de [outW] x [outH] pixels.
      */
-    fun decodeRegion(f: File, sz: IntArray, r: RectF, outW: Int, outH: Int): Bitmap? {
+    fun decodeRegion(f0: File, sz: IntArray, r: RectF, outW: Int, outH: Int): Bitmap? {
+        val f = resolve(f0)
         try {
             if (outW < 1 || outH < 1) return null
             if (isSvg(f)) return renderSvg(f, sz[0], sz[1], r, outW, outH)

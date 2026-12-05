@@ -5054,6 +5054,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun File.isImageFile(): Boolean = ImageFiles.isImageName(name) && !isDirectory
 
     private fun showImages(uri: Uri, token: Int) {
+        ImageFiles.appCtx = applicationContext
         comicFiles = ArrayList()
         comicNames = emptyList()
         sizes.clear()
