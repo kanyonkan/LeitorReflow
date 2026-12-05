@@ -5050,6 +5050,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     // ------------------------------------------------------------------ fotos soltas
 
     /** Foto aberta: as demais fotos da mesma pasta viram as "páginas" (ordem crescente dos nomes). */
+    private fun File.isImageFile(): Boolean = ImageFiles.isImageName(name) && !isDirectory
+
     private fun showImages(uri: Uri, token: Int) {
         comicFiles = ArrayList()
         comicNames = emptyList()
@@ -5071,19 +5073,30 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 var why = ""
                 val real = ImageFiles.realFile(this@MainActivity, uri)
                 if (real != null) {
-                    val all = try { real.parentFile?.listFiles() } catch (_: Throwable) { null }
-                    if (all != null) {
-                        val l = all.filter { it.isFile && ImageFiles.isImageName(it.name) }
-                            .sortedWith { a, b -> ComicBook.natural.compare(a.name, b.name) }
-                        val i = l.indexOfFirst { it.absolutePath == real.absolutePath }
-                        if (l.isNotEmpty() && i >= 0) { files = l; idx = i }
+                    val dir = real.parentFile
+                    var all: List<File>? = try { dir?.listFiles()?.toList() } catch (_: Throwable) { null }
+                    if (all.isNullOrEmpty() && dir != null) {
+                        // alternativa: o índice de arquivos do Android (vale com o acesso a todos os arquivos)
+                        all = ImageFiles.listViaMediaStore(this@MainActivity, dir)
+                    }
+                    val l = (all ?: emptyList()).filter { it.isImageFile() }
+                        .sortedWith { a, b -> ComicBook.natural.compare(a.name, b.name) }
+                    var i = l.indexOfFirst { it.absolutePath == real.absolutePath }
+                    if (i < 0) i = l.indexOfFirst { it.name.equals(real.name, true) }
+                    if (l.isNotEmpty() && i >= 0) {
+                        files = l
+                        idx = i
+                    } else if (l.size > 1 || (l.isNotEmpty() && i < 0)) {
+                        // a foto aberta não está na lista (caminho diferente): usa a lista mesmo assim
+                        files = listOf(real) + l.filter { !it.name.equals(real.name, true) }
+                        files = files.sortedWith { a, b -> ComicBook.natural.compare(a.name, b.name) }
+                        idx = files.indexOfFirst { it.name.equals(real.name, true) }.coerceAtLeast(0)
                     }
                     if (files == null) {
-                        // sem a permissão a pasta aparece vazia (ou nula): pede o acesso
                         if (!ImageFiles.hasAllFilesAccess(this@MainActivity)) {
                             needAccess = true
                             why = "sem permissão de acesso aos arquivos"
-                        } else why = "não foi possível listar a pasta"
+                        } else why = "não foi possível listar a pasta — arquivo: ${real.path} (existe: ${real.exists()}, legível: ${real.canRead()}); pasta: ${dir?.path} (${all?.size ?: -1} itens, ${l.size} fotos)"
                     }
                     if (files == null && real.canRead()) files = listOf(real)
                 } else why = "o aplicativo de origem não informou a pasta da foto (abra pelo botão Abrir, escolhendo a foto no armazenamento do aparelho)"

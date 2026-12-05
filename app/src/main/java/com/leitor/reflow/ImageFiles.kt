@@ -78,6 +78,27 @@ object ImageFiles {
         null
     }
 
+    /** Lista os arquivos de uma pasta pelo índice do Android (MediaStore), sem entrar nas subpastas. */
+    @Suppress("DEPRECATION")
+    fun listViaMediaStore(ctx: Context, dir: File): List<File> {
+        val out = ArrayList<File>()
+        try {
+            val uri = MediaStore.Files.getContentUri("external")
+            val base = dir.path.trimEnd('/') + "/"
+            ctx.contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns.DATA), MediaStore.MediaColumns.DATA + " LIKE ?",
+                arrayOf(base.replace("_", "\\_").replace("%", "\\%") + "%"), null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val path = c.getString(0) ?: continue
+                    if (path.length > base.length && path.indexOf('/', base.length) < 0) out.add(File(path))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
     fun hasAllFilesAccess(ctx: Context): Boolean =
         if (android.os.Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else ctx.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
