@@ -177,6 +177,23 @@
                 <data android:pathPattern=".*\\..*\\.[sS][vV][gG]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[sS][vV][gG]" />
             </intent-filter>
+            <!-- tipos genéricos que os gerenciadores usam para CB7/CBR/CBZ quando não conhecem o tipo próprio -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/x-7z-compressed" />
+                <data android:mimeType="application/x-7z" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/vnd.rar" />
+                <data android:mimeType="application/x-rar" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-cbt" />
+                <data android:mimeType="application/x-compressed" />
+                <data android:mimeType="binary/octet-stream" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>
