@@ -21,28 +21,47 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.googlecode.tesseract.android.TessBaseAPI
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
-import java.io.FileOutputStream
 
 /**
  * OCR da foto aberta: escolhe o idioma, marca a zona da foto (ou usa a foto inteira), lê o texto
- * (Tesseract, dados de idioma dentro do aplicativo) e oferece copiar.
+ * (ML Kit, modelos dentro do aplicativo) e oferece copiar.
  */
 object OcrTool {
+    // o reconhecedor trabalha por alfabeto: o "latim" serve a português, inglês, espanhol, francês, alemão, italiano etc.
     private val langs = listOf(
-        "por" to "Português", "eng" to "Inglês", "spa" to "Espanhol", "fra" to "Francês",
-        "deu" to "Alemão", "ita" to "Italiano", "por+eng" to "Português + Inglês"
+        "latin" to "Latim (português, inglês, espanhol, francês, alemão, italiano…)",
+        "zh" to "Chinês",
+        "ja" to "Japonês",
+        "ko" to "Coreano",
+        "hi" to "Devanágari (hindi, marati, nepalês…)"
     )
+
+    private fun recognizer(code: String): TextRecognizer = when (code) {
+        "zh" -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+        "ja" -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+        "ko" -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+        "hi" -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+        else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     fun start(act: Activity, file: File, sz: IntArray) {
         val prefs = act.getSharedPreferences("leitor", Context.MODE_PRIVATE)
-        var sel = langs.indexOfFirst { it.first == prefs.getString("ocrLang", "por") }.coerceAtLeast(0)
+        var sel = langs.indexOfFirst { it.first == prefs.getString("ocrLang2", "latin") }.coerceAtLeast(0)
         AlertDialog.Builder(act)
             .setTitle("OCR: idioma do texto")
             .setSingleChoiceItems(langs.map { it.second }.toTypedArray(), sel) { _, w -> sel = w }
             .setPositiveButton("Continuar") { _, _ ->
-                prefs.edit().putString("ocrLang", langs[sel].first).apply()
+                prefs.edit().putString("ocrLang2", langs[sel].first).apply()
                 pickZone(act, file, sz, langs[sel].first)
             }
             .setNegativeButton("Cancelar", null)
@@ -107,7 +126,7 @@ object OcrTool {
     /** [frac]: zona marcada em frações (0..1) da foto; null = foto inteira. */
     private fun run(act: Activity, file: File, sz: IntArray, lang: String, frac: RectF?) {
         val wait = AlertDialog.Builder(act)
-            .setMessage("Lendo o texto… (na primeira vez pode demorar um pouco)")
+            .setMessage("Lendo o texto…")
             .setCancelable(false)
             .show()
         Thread {
@@ -132,15 +151,11 @@ object OcrTool {
                 // pano branco: PNG/SVG com fundo transparente
                 val flat = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
                 Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(bmp, 0f, 0f, null) }
-                val base = prepare(act, lang)
-                val api = TessBaseAPI()
+                val rec = recognizer(lang)
                 try {
-                    if (!api.init(base.path, lang)) throw IllegalStateException("não foi possível iniciar o OCR")
-                    api.setPageSegMode(if (frac == null) TessBaseAPI.PageSegMode.PSM_AUTO else TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
-                    api.setImage(flat)
-                    text = api.getUTF8Text() ?: ""
+                    text = Tasks.await(rec.process(InputImage.fromBitmap(flat, 0))).text
                 } finally {
-                    api.recycle()
+                    rec.close()
                 }
             } catch (e: Throwable) {
                 err = e.message ?: e.toString()
@@ -154,20 +169,6 @@ object OcrTool {
                 }
             }
         }.start()
-    }
-
-    /** Copia os dados de idioma do aplicativo para uma pasta "tessdata" (o Tesseract exige arquivos). */
-    private fun prepare(act: Activity, lang: String): File {
-        val base = File(act.filesDir, "ocr")
-        val td = File(base, "tessdata")
-        td.mkdirs()
-        for (part in lang.split("+")) {
-            val out = File(td, "$part.traineddata")
-            if (!out.exists() || out.length() == 0L) {
-                act.assets.open("tessdata/$part.traineddata").use { i -> FileOutputStream(out).use { o -> i.copyTo(o) } }
-            }
-        }
-        return base
     }
 
     private fun showResult(act: Activity, text: String) {
