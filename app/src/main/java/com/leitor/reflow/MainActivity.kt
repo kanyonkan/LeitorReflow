@@ -4037,18 +4037,26 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                         if (token != loadToken) return@Thread
                         var w = 0
                         var h = 0
+                        var ok = false
                         val sr = r2
                         if (sr != null) {
-                            val p = sr.openPage(i)
-                            w = p.width
-                            h = p.height
-                            p.close()
-                        } else synchronized(rendererLock) {
-                            val p = r.openPage(i)
-                            w = p.width
-                            h = p.height
-                            p.close()
+                            try {
+                                val p = sr.openPage(i)
+                                try { w = p.width; h = p.height } finally { p.close() }
+                                ok = true
+                            } catch (_: Throwable) {}
                         }
+                        if (!ok) {
+                            try {
+                                synchronized(rendererLock) {
+                                    val p = r.openPage(i)
+                                    try { w = p.width; h = p.height } finally { p.close() }
+                                }
+                                ok = true
+                            } catch (_: Throwable) {}
+                        }
+                        // página que não abre (defeito no PDF): segue com o tamanho da primeira, sem parar a medição
+                        if (!ok) { w = first[0]; h = first[1] }
                         if (w != first[0] || h != first[1]) diffs.add(intArrayOf(i, w, h))
                         if (i % 20 == 0 || i == count - 1) setLoad(token, (100L * i / (count - 1)).toInt())
                         if (i % 20 == 0 || i == count - 1) {
@@ -4076,6 +4084,12 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                         refreshLoadIndicator()
                     }
                 } catch (_: Throwable) {
+                    // medição interrompida: nunca deixa o contador de carregamento parado
+                    main.post {
+                        if (token != loadToken) return@post
+                        loadPct = -1
+                        refreshLoadIndicator()
+                    }
                 } finally {
                     try { r2?.close() } catch (_: Throwable) {}
                     try { fd2?.close() } catch (_: Throwable) {}
