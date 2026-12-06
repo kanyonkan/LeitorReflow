@@ -467,6 +467,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var pendingFrac = -1f // posição relativa (0..1) a restaurar ao trocar Aproximado/Refluxo
     private var askedStorage = false
     private var imgErrShown = false
+    private var refUsedW = 1 // maior largura/altura de página usadas como referência no zoom < 1
+    private var refUsedH = 1
     private fun zoomMax(): Float = if (docIsImage) 16f else ZOOM_MAX
     private var comicFiles = ArrayList<File>() // CBR/CB7 aberto aos poucos: uma imagem extraída por página
     private var comicNames: List<String> = emptyList() // imagem de cada página do CBZ/CBR
@@ -4073,6 +4075,16 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                                     }
                                 }
                                 scanNext = nextI
+                                // chegaram tamanhos novos: no zoom < 1 a referência (maior página) pode ter mudado
+                                if (zoom < 1f && !docIsComic && batch.isNotEmpty()) {
+                                    var mw = 1
+                                    var mh = 1
+                                    for (q in sizes) {
+                                        if (q[0] > mw) mw = q[0]
+                                        if (q[1] > mh) mh = q[1]
+                                    }
+                                    if (mw != refUsedW || mh != refUsedH) imageAdapter.notifyDataSetChanged()
+                                }
                             }
                         }
                     }
@@ -5761,17 +5773,30 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val displayW: Int
             val displayH: Int
 
+            // zoom < 1: as páginas aparecem em tamanho proporcional ao real (a maior página do arquivo serve de referência)
+            val rel = zoom < 1f && !docIsComic
+            if (rel) {
+                var mw = 1
+                var mh = 1
+                for (q in sizes) {
+                    if (q[0] > mw) mw = q[0]
+                    if (q[1] > mh) mh = q[1]
+                }
+                refUsedW = mw
+                refUsedH = mh
+            }
             if (isBook) {
                 // a página inteira cabe na tela (zoom 1x); o zoom multiplica esse tamanho
                 val viewH = if (list.height > 0) list.height else resources.displayMetrics.heightPixels
-                val fit = minOf(screenW.toFloat() / sz[0], viewH.toFloat() / sz[1])
+                val fit = if (rel) minOf(screenW.toFloat() / refUsedW, viewH.toFloat() / refUsedH)
+                else minOf(screenW.toFloat() / sz[0], viewH.toFloat() / sz[1])
                 displayW = (sz[0] * fit * zoom).toInt().coerceAtLeast(1)
                 displayH = (sz[1] * fit * zoom).toInt().coerceAtLeast(1)
                 val vGrav = if (displayH < viewH) Gravity.CENTER_VERTICAL else Gravity.TOP
                 h.img.layoutParams =
                     FrameLayout.LayoutParams(displayW, displayH, Gravity.CENTER_HORIZONTAL or vGrav)
             } else {
-                displayW = (if (zoom < 1f) (listWidth * zoom).toInt() else listWidth).coerceAtLeast(1)
+                displayW = (if (zoom < 1f) (listWidth * zoom * (if (rel) sz[0].toFloat() / refUsedW else 1f)).toInt() else listWidth).coerceAtLeast(1)
                 displayH = (displayW.toLong() * sz[1] / sz[0]).toInt().coerceAtLeast(1)
                 val lp = if (zoom < 1f) RecyclerView.LayoutParams(displayW, displayH).also {
                     it.leftMargin = (listWidth - displayW) / 2
