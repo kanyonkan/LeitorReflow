@@ -704,6 +704,11 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private lateinit var openBtn: Button
     private lateinit var themeBtn: Button
     private lateinit var layoutBtn: Button
+    private lateinit var reopenCurBtn: Button
+    private lateinit var ocrBtn: Button
+    private lateinit var reopenLastBtn: Button
+    private var prevSessionImg: String? = null // última foto vista antes de o aplicativo ser fechado
+    private var lastImgSaved: String? = null
     private lateinit var settingsBtn: Button
     private val buttons = ArrayList<Button>()
     private lateinit var controller: WindowInsetsControllerCompat
@@ -1302,6 +1307,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prevSessionImg = getSharedPreferences("leitor", MODE_PRIVATE).getString("lastImgPath", null)
         PDFBoxResourceLoader.init(applicationContext)
         liveWindows++
         // várias janelas dividem a mesma memória: cada nova usa um cache de imagens menor
@@ -1421,6 +1427,19 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         (centerBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.8f
         (settingsBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.8f
         (pdfSwipeBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.4f
+        reopenCurBtn = makeBtn("Reabrir\narquivo atual") { reopenCurrent() }
+        reopenCurBtn.textSize = 12f
+        ocrBtn = makeBtn("OCR") { startOcr() }
+        reopenLastBtn = makeBtn("Reabrir\núltimo arquivo") { reopenLast() }
+        reopenLastBtn.textSize = 12f
+        (reopenCurBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.3f
+        (ocrBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.7f
+        (reopenLastBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.3f
+        reopenCurBtn.visibility = View.GONE
+        ocrBtn.visibility = View.GONE
+        reopenLastBtn.visibility = View.GONE
+        row2.addView(reopenCurBtn)
+        row2.addView(ocrBtn)
         row2.addView(layoutBtn)
         row2.addView(centerBtn)
         row2.addView(pdfSwipeBtn)
@@ -1429,6 +1448,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         row2.addView(pageViewBtn)
         row2.addView(rotBtn)
         row2.addView(settingsBtn)
+        row2.addView(reopenLastBtn)
         val row2Lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
@@ -1726,6 +1746,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
         layoutBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: só horizontal
         settingsBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: sem configurações
+        reopenCurBtn.visibility = if (docIsImage) View.VISIBLE else View.GONE
+        ocrBtn.visibility = if (docIsImage) View.VISIBLE else View.GONE
+        reopenLastBtn.visibility = if (docIsImage) View.VISIBLE else View.GONE
         swipeBtn.text = if (swipeLock) "Soltar troca por deslizamento" else "Barrar troca por deslizamento"
         pdfSwipeBtn.visibility = if (!noDoc && isPdf && !reflowMode) View.VISIBLE else View.GONE
         pdfSwipeBtn.text = swipeBtn.text
@@ -2578,6 +2601,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     private fun updatePageIndicator() {
         refreshLoadIndicator()
+        if (docIsImage) {
+            val f = comicFiles.getOrNull(currentPage())
+            if (f != null && f.path != lastImgSaved) {
+                lastImgSaved = f.path
+                getSharedPreferences("leitor", MODE_PRIVATE).edit().putString("lastImgPath", f.path).apply()
+            }
+        }
         schedulePageSave()
         if (reflowMode && !pagesComplete && focusLock < 0 && (list.adapter?.itemCount ?: 0) > 0) reflowFocus = pageToSave()
         val n = list.adapter?.itemCount ?: 0
@@ -5049,6 +5079,43 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     // ------------------------------------------------------------------ fotos soltas
+
+    /** Foto: reinicia a abertura do arquivo atual (depois de dar a permissão de acesso aos arquivos). */
+    private fun reopenCurrent() {
+        val u = currentUri ?: return
+        askedStorage = false
+        open(u)
+    }
+
+    /** Foto: reabre a última foto vista antes de o aplicativo ser fechada na vez anterior. */
+    private fun reopenLast() {
+        val path = prevSessionImg ?: getSharedPreferences("leitor", MODE_PRIVATE).getString("lastImgPath", null)
+        if (path.isNullOrBlank()) {
+            Toast.makeText(this, "Ainda não há uma foto anterior para reabrir.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val f = File(path)
+        if (!f.exists()) {
+            Toast.makeText(this, "A foto anterior não foi encontrada: ${f.name}", Toast.LENGTH_LONG).show()
+            return
+        }
+        ImageFiles.appCtx = applicationContext
+        askedStorage = false
+        open(Uri.fromFile(f))
+    }
+
+    /** Foto: OCR da foto que está na tela (idioma, zona marcada e cópia do texto). */
+    private fun startOcr() {
+        val p = currentPage()
+        val f = comicFiles.getOrNull(p)
+        val sz = sizes.getOrNull(p)
+        if (f == null || sz == null) {
+            Toast.makeText(this, "Abra uma foto primeiro.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        ImageFiles.appCtx = applicationContext
+        OcrTool.start(this, f, sz)
+    }
 
     /** Foto aberta: as demais fotos da mesma pasta viram as "páginas" (ordem crescente dos nomes). */
     private fun File.isImageFile(): Boolean = ImageFiles.isImageName(name) && !isDirectory
