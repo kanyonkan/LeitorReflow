@@ -431,7 +431,7 @@ Arrasto com o dedo:
 Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido).
 No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
         const val TAP_TOP = 0.08f
-        const val TAP_BOTTOM = 0.92f
+        const val TAP_BOTTOM = 1.01f // vai até a base da tela: a zona inferior também aceita os toques
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
         const val TEXT_MIN = 12f
         const val TEXT_MAX = 40f
