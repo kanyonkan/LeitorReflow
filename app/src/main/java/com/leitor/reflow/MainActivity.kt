@@ -1338,6 +1338,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         window.navigationBarColor = Color.TRANSPARENT
 
         root = FrameLayout(this)
+        // toque em área vazia (fora da página) também precisa ser "aceito": sem isso, o gesto que começa
+        // onde nenhuma View o consome não segue até o fim para o detector de toques da tela
+        root.isClickable = true
 
         list = RecyclerView(this).apply {
             layoutManager = PagerLayoutManager(this@MainActivity, LinearLayoutManager.VERTICAL)
