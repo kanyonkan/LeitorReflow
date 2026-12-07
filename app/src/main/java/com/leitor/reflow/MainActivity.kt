@@ -1004,6 +1004,23 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             }
         }
         if (ev.pointerCount > 1) overInvalid = true
+        if (docIsImage) {
+            // foto: tocar e segurar abre as informações do arquivo
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    imgLpFired = false
+                    root.removeCallbacks(imgLpRun)
+                    if (!overOverlay(ev)) root.postDelayed(imgLpRun, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                MotionEvent.ACTION_MOVE ->
+                    if (ev.pointerCount > 1 || abs(ev.x - selDownX) > dp(12) || abs(ev.y - selDownY) > dp(12)) root.removeCallbacks(imgLpRun)
+                MotionEvent.ACTION_POINTER_DOWN -> root.removeCallbacks(imgLpRun)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    root.removeCallbacks(imgLpRun)
+                    if (imgLpFired) lastLinkTap = SystemClock.uptimeMillis() // soltar o dedo não vira toque na página
+                }
+            }
+        }
         scaleDetector.onTouchEvent(ev)
         if (scaling) {
             // o detector de toque não pode ficar com um gesto "pela metade" (isso fazia o
@@ -3199,6 +3216,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             pageTexts.clear()
             pageFolded.clear()
             searchDocUri = null
+            resultsDlg?.dismiss()
             searchToken++
             hlPage = -1
         }
@@ -4619,6 +4637,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val uri = currentUri ?: return
         val query = q.trim().replace(wsRegex, " ")
         if (query.isEmpty()) return
+        resultsDlg?.dismiss()
         lastQuery = query
         lastAccents = accents
         lastWhole = whole
@@ -4750,14 +4769,65 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 .show()
             return
         }
-        val items = hits.map<SearchHit, CharSequence> { "Pág. ${it.page + 1}: ${it.snippet}" }.toTypedArray()
+        resultsDlg?.dismiss()
+        val items = hits.map { "Pág. ${it.page + 1}: ${it.snippet}" }
         val title = if (truncated) "Primeiros $MAX_HITS resultados" else "${hits.size} resultado(s) para “$query”"
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(items) { _, which -> openSearchResult(hits[which].page, query, accents, whole) }
-            .setNegativeButton("Fechar", null)
-            .show()
+        val visited = BooleanArray(hits.size)
+        val fgMain = if (night) Color.parseColor("#E6E6E6") else Color.parseColor("#1B1B1B")
+        val fgSeen = Color.parseColor("#8A8A8A")
+        val bg = if (night) Color.parseColor("#262626") else Color.WHITE
+        val titleTv = TextView(this).apply {
+            text = title
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(fgMain)
+            setPadding(dp(16), dp(12), dp(16), dp(6))
+        }
+        val lv = android.widget.ListView(this)
+        val adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.textSize = 14f
+                v.maxLines = 3
+                v.ellipsize = android.text.TextUtils.TruncateAt.END
+                v.setTextColor(if (visited[position]) fgSeen else fgMain)
+                return v
+            }
+        }
+        lv.adapter = adapter
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+        }
+        val dlg = android.app.Dialog(this)
+        val closeBtn = Button(this).apply {
+            text = "FECHAR"
+            setOnClickListener { dlg.dismiss() }
+        }
+        col.addView(titleTv)
+        col.addView(lv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        col.addView(closeBtn)
+        lv.setOnItemClickListener { _, _, which, _ ->
+            // a janela continua aberta: dá para tocar nas outras ocorrências sem refazer a busca
+            visited[which] = true
+            adapter.notifyDataSetChanged()
+            openSearchResult(hits[which].page, query, accents, whole)
+        }
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.setContentView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dlg.setCanceledOnTouchOutside(false)
+        dlg.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.42f).toInt())
+            setGravity(Gravity.BOTTOM)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) // toques fora da janela chegam ao documento
+        }
+        dlg.setOnDismissListener { if (resultsDlg === dlg) resultsDlg = null }
+        resultsDlg = dlg
+        dlg.show()
     }
+
+    private var resultsDlg: android.app.Dialog? = null
 
     private fun openSearchResult(page: Int, query: String, accents: Boolean, whole: Boolean) {
         goToPage(page)
@@ -5131,6 +5201,70 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         ImageFiles.appCtx = applicationContext
         askedStorage = false
         open(Uri.fromFile(f))
+    }
+
+    private var imgLpFired = false
+    private val imgLpRun = Runnable {
+        if (docIsImage && currentUri != null && !scaling) {
+            imgLpFired = true
+            lastLinkTap = SystemClock.uptimeMillis()
+            root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            showImageInfo()
+        }
+    }
+
+    private fun fmtBytes(n: Long): String {
+        val loc = java.util.Locale("pt", "BR")
+        val exact = String.format(loc, "%,d", n)
+        return when {
+            n < 1024L -> "$exact bytes"
+            n < 1024L * 1024L -> String.format(loc, "%.2f KB (%s bytes)", n / 1024.0, exact)
+            else -> String.format(loc, "%.2f MB (%s bytes)", n / 1048576.0, exact)
+        }
+    }
+
+    /** Foto: janela com caminho, nome, tamanho e resolução do arquivo que está na tela. */
+    private fun showImageInfo() {
+        val p = currentPage()
+        val f = comicFiles.getOrNull(p) ?: return
+        ImageFiles.appCtx = applicationContext
+        val total = comicFiles.size
+        Thread {
+            val copy = f.path.startsWith(cacheDir.path) // cópia interna: a pasta de origem não é conhecida
+            var bytes = f.length()
+            var dims: IntArray? = null
+            try {
+                if (bytes <= 0L) bytes = ImageFiles.resolve(f).length()
+                dims = ImageFiles.size(f)
+            } catch (_: Throwable) {}
+            val name = if (copy) currentName + (if (currentExt.isNotEmpty()) ".$currentExt" else "") else f.name
+            val folder = if (copy) "não informado pelo aplicativo de origem" else (f.parent ?: "")
+            val res = when {
+                dims == null -> "não foi possível ler"
+                ImageFiles.isSvg(f) -> "imagem vetorial (proporção ${dims[0]} x ${dims[1]})"
+                else -> "${dims[0]} x ${dims[1]} pixels"
+            }
+            val sb = StringBuilder()
+            if (total > 1) sb.append("Arquivo ${p + 1} de $total\n\n")
+            sb.append("Nome: ").append(name).append("\n\n")
+            sb.append("Local: ").append(folder).append("\n\n")
+            sb.append("Tamanho: ").append(fmtBytes(bytes)).append("\n\n")
+            sb.append("Resolução: ").append(res)
+            val fullPath = if (copy) name else f.path
+            main.post {
+                if (isFinishing) return@post
+                AlertDialog.Builder(this)
+                    .setTitle("Informações da foto")
+                    .setMessage(sb.toString())
+                    .setNeutralButton("Copiar caminho") { _, _ ->
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("caminho", fullPath))
+                        Toast.makeText(this, "Caminho copiado.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setPositiveButton("Fechar", null)
+                    .show()
+            }
+        }.start()
     }
 
     /** Foto: OCR da foto que está na tela (idioma, zona marcada e cópia do texto). */
