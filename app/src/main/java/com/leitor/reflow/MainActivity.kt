@@ -1414,7 +1414,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         row1.addView(btnPlus)
         themeBtn = makeBtn("") { toggleTheme() }
         row1.addView(themeBtn)
-        val searchBtn = makeBtn("🔍") { showSearchDialog() }
+        val searchBtn = makeBtn("🔍") { onSearchClick() }
         searchBtnRef = searchBtn
         (searchBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.6f
         row1.addView(searchBtn)
@@ -4804,9 +4804,19 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             text = "FECHAR"
             setOnClickListener { dlg.dismiss() }
         }
+        val newBtn = Button(this).apply {
+            text = "NOVA BUSCA"
+            setOnClickListener {
+                dlg.dismiss()
+                showSearchDialog()
+            }
+        }
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(newBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        btnRow.addView(closeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         col.addView(titleTv)
         col.addView(lv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        col.addView(closeBtn)
+        col.addView(btnRow)
         lv.setOnItemClickListener { _, _, which, _ ->
             // a janela continua aberta: dá para tocar nas outras ocorrências sem refazer a busca
             visited[which] = true
@@ -4828,6 +4838,16 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     }
 
     private var resultsDlg: android.app.Dialog? = null
+
+    /** Botão de busca: com a lista de resultados aberta, esconde e reexibe a lista; sem ela, abre a busca. */
+    private fun onSearchClick() {
+        val d = resultsDlg
+        if (d != null) {
+            if (d.isShowing) d.hide() else d.show()
+        } else {
+            showSearchDialog()
+        }
+    }
 
     private fun openSearchResult(page: Int, query: String, accents: Boolean, whole: Boolean) {
         goToPage(page)
