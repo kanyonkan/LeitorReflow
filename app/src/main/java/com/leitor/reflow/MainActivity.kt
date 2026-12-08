@@ -434,7 +434,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
 
 Figuras (PDF, EPUB, DOC, DOCX e ODT):
 Toque na figura: abre a janela de ampliação (botões −, +, Ajustar e Fechar).
-Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem como", que abre o gerenciador de arquivos para escolher o nome e o local. No PDF Original, abra a página inteira com o botão "Ver página" e use o toque longo nela."""
+Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem como", que abre o gerenciador de arquivos para escolher o nome e o local. No PDF Original não é possível salvar a imagem diretamente com o toque longo. Mude para Refluxo. Então use o toque longo nela. Caso deseje copiar a página inteira, toque no botão "Ver página". Então use o toque longo nela."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 1.01f // vai até a base da tela: a zona inferior também aceita os toques
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
