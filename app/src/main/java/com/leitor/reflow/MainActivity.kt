@@ -3338,7 +3338,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         val scanFigsNow = scanFigs
         figUri = uri
-        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs4" else currentKey)
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs5" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -3752,7 +3752,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             var k = 0
             while (k < bands.size - 1) {
                 val b = bands[k]
-                val small = b[2] <= 14f && b[1] - b[0] <= 2.2f * med
+                val small = b[2] <= 14f && b[1] - b[0] <= 3.2f * med
                 val gapAfter = bands[k + 1][0] - b[1]
                 val gapBefore = if (k == 0) b[0] else b[0] - bands[k - 1][1]
                 if (small && gapAfter >= minGap && gapBefore >= minGap) bands.removeAt(k) else k++
@@ -5824,7 +5824,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                             val ob = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             try { android.graphics.BitmapFactory.decodeFile(path, ob) } catch (_: Throwable) {}
                             val realW = if (ob.outWidth > 0) ob.outWidth else bmp.width
-                            val frac = (realW / 1500f).coerceIn(0.35f, 1f)
+                            val frac = (realW / 1500f * 1.12f).coerceIn(0.35f, 1f)
                             val l = iv.layoutParams as? LinearLayout.LayoutParams
                             if (l != null) {
                                 l.width = (avail * frac).toInt()
