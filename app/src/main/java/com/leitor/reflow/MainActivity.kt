@@ -571,6 +571,8 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
     /** 0 = vertical contínuo, 1 = horizontal (uma página por tela, como um livro) */
     private var pageLayout = 0
     private val isBook: Boolean get() = pageLayout == 1
+    /** Fotos com zoom <= 1: cada arquivo ocupa a tela toda (centralizado), no vertical também; só aparece a imagem atual. */
+    private val fullPageItems: Boolean get() = isBook || (docIsImage && zoom <= 1f)
 
     private var rememberPage = false
     private var keepZoom = false // deste PDF: lembrar zoom/tamanho do texto e a centralização
@@ -600,6 +602,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
     private var lastTouchY = 0f
     private var downX = 0f
     private var lastTouchX = 0f
+    @Volatile private var lastDownAt = 0L
     private var turnBase = -1 // página dominante na tela quando o gesto começou
 
     /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/13), o deslize corre várias páginas; senão troca uma só. */
@@ -990,6 +993,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
         lastTouchX = ev.x
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             downX = ev.x
+            lastDownAt = SystemClock.uptimeMillis()
             // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
             selGesture = anyTextSelection()
             selDownX = ev.x
@@ -2544,9 +2548,15 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
                 return true
             }
         }
-        list.setPadding(0, if (isBook) 0 else dp(30), 0, if (isBook) 0 else dp(30))
+        applyListPadding()
         list.adapter = if (reflowMode) reflowAdapter else imageAdapter
         lockPaging()
+    }
+
+    /** Margem de 30 dp acima/abaixo no formato vertical; sem margem no horizontal e nas fotos (só a imagem atual aparece). */
+    private fun applyListPadding() {
+        val p = if (isBook || docIsImage) 0 else dp(30)
+        if (list.paddingTop != p || list.paddingBottom != p) list.setPadding(0, p, 0, p)
     }
 
     /** Com zoom no modo original (formato horizontal), o dedo move a página ampliada em vez de virar. */
@@ -3322,6 +3332,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
             applyTheme()
             updateLabels()
         }
+        applyListPadding()
         updateLabels()
         show()
         if (!reflowMode && origScrollX > 0) {
@@ -5598,9 +5609,11 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
         if (p == imgLastPage) return
         imgLastPage = p
         if (zoom <= 1f) return
-        for (d in longArrayOf(0, 80, 200, 450)) {
+        val t0 = SystemClock.uptimeMillis()
+        // repete por ~1,5 s: se o tamanho da página ainda mudar depois da chegada, o centro é refeito (parando se o dedo tocar)
+        for (d in longArrayOf(0, 80, 200, 450, 700, 1000, 1500)) {
             list.postDelayed({
-                if (!docIsImage || currentPage() != p) return@postDelayed
+                if (!docIsImage || currentPage() != p || lastDownAt > t0) return@postDelayed
                 val cx = ((listWidth - hScroll.width) / 2).coerceAtLeast(0)
                 if (hScroll.scrollX != cx) hScroll.scrollTo(cx, 0)
                 val sv = lm().findViewByPosition(p) as? ScrollView
@@ -6015,7 +6028,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
             var boundPos = -1
         }
 
-        override fun getItemViewType(position: Int): Int = if (isBook) 1 else 0
+        override fun getItemViewType(position: Int): Int = if (fullPageItems) 1 else 0
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ImgVH {
             val img = PageImageView(parent.context).apply { scaleType = ImageView.ScaleType.FIT_XY }
@@ -6105,7 +6118,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
                 refUsedW = mw
                 refUsedH = mh
             }
-            if (isBook) {
+            if (fullPageItems) {
                 // a página inteira cabe na tela (zoom 1x); o zoom multiplica esse tamanho
                 val viewH = if (list.height > 0) list.height else resources.displayMetrics.heightPixels
                 val fit = if (rel) minOf(screenW.toFloat() / refUsedW, viewH.toFloat() / refUsedH)
