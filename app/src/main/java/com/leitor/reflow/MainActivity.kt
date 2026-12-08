@@ -2763,6 +2763,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
     /** Deslocamento para scrollToPositionWithOffset da página [t] (foto: altura estimada pela proporção da imagem). */
     private fun entryOffset(t: Int): Int {
         if (!docIsImage) return pageTopY() - list.paddingTop
+        if (fullPageItems) return -list.paddingTop // foto com zoom <= 1: o item já ocupa a tela toda (a imagem é centralizada dentro dele)
         val sz = sizes.getOrNull(t)
         val h = if (sz != null && sz[0] > 0) (listWidth.toLong() * sz[1] / sz[0]).toInt() else 0
         return (list.height - h) / 2 - list.paddingTop
@@ -2897,6 +2898,8 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
         // modo original: mantém a centralização (deslocamento horizontal) ajustada no zoom;
         // só no refluxo volta ao início
         if (isBook && reflowMode) hScroll.scrollTo(0, 0)
+        // foto: o toque lateral pode trocar por salto direto (sem fim de rolagem): confere o centro da foto que entrou
+        if (docIsImage) for (d in longArrayOf(250, 600, 1100)) list.postDelayed({ centerImageIfNew() }, d)
     }
 
     /**
@@ -3080,6 +3083,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
     private fun alignToPage(t: Int) {
         alignTarget = -1
         if (t < 0 || (list.adapter?.itemCount ?: 0) <= t) return
+        if (docIsImage) list.postDelayed({ centerImageIfNew() }, 150) // salto direto não gera fim de rolagem: centraliza a foto que entrou
         val tv = lm().findViewByPosition(t)
         if (tv == null) {
             lm().scrollToPositionWithOffset(t, if (isBook) 0 else entryOffset(t))
