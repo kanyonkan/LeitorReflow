@@ -3338,7 +3338,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         val scanFigsNow = scanFigs
         figUri = uri
-        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs2" else currentKey)
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs3" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -3727,7 +3727,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
      * PDF escaneado com texto (OCR): acha trechos da página sem texto que têm "tinta" (provável figura) e recorta
      * esse trecho da imagem da página. Aproximado: figuras com texto de OCR por cima não são achadas.
      */
-    private fun detectScannedFigures(st: LinkStripper, fi: FoundImage, page: Int, dir: File): List<String> {
+    private fun detectScannedFigures(st: LinkStripper, fi: FoundImage?, page: Int, dir: File): List<String> {
         val gl = st.pageGlyphs().filter { it.ch.isNotBlank() && it.size > 0f }
         val pageH = st.pageHeightPt
         val pageW = st.pageWidthPt
@@ -3755,13 +3755,13 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
         if (gaps.isEmpty()) return emptyList() // sem espaços sem texto: nem abre a imagem da página
-        val w0 = fi.img.getWidth()
-        val h0 = fi.img.getHeight()
+        val w0 = fi?.img?.getWidth() ?: 0
+        val h0 = fi?.img?.getHeight() ?: 0
         var sub = 1
-        while ((w0 / sub).toLong() * (h0 / sub) > 2_000_000L) sub++
+        while (w0 > 0 && (w0 / sub).toLong() * (h0 / sub) > 2_000_000L) sub++
         // 1º: o leitor nativo desenha a página como ela aparece (recortes, imagens JPEG2000, camadas); 2º: decodifica a imagem
         val bmp: Bitmap = renderFigPage(page, pageW, pageH) ?: (try {
-            if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
+            if (fi == null) null else if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
         } catch (_: Throwable) {
             null
         }) ?: return emptyList()
@@ -3840,8 +3840,18 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val nDo = st.doSeen.size
         if (page < 5 || st.foundImages.isNotEmpty() || nDo > 0) {
         }
-        if (st.foundImages.isEmpty()) return emptyList()
         val area = st.pageAreaPt
+        // PDF escaneado com OCR (a página é uma imagem, às vezes JPEG2000 dentro de Form, recortada): a página é desenhada
+        // pelo leitor nativo e as figuras são achadas nos espaços sem texto, mesmo em páginas com pouco texto
+        if (scan && st.pageGlyphs().size >= 20) {
+            val full0 = st.foundImages.filter { area > 0f && it.wPt * it.hPt > 0.6f * area }
+                .maxByOrNull { it.wPt * it.hPt }
+            if (full0 != null || st.foundImages.isEmpty()) {
+                val r = try { detectScannedFigures(st, full0, page, dir) } catch (_: Throwable) { emptyList() }
+                if (r.isNotEmpty() || textLen > 200) return r
+            }
+        }
+        if (st.foundImages.isEmpty()) return emptyList()
         val cands = st.foundImages
             .filter { it.wPt >= 50f && it.hPt >= 50f }
             .filter { it.img.getWidth() >= 80 && it.img.getHeight() >= 80 }
