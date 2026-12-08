@@ -20,6 +20,18 @@ class ZoomImageView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
 
+    /** Altura (px) da faixa de botões no alto: a imagem fica abaixo dela. */
+    var topInset = 0
+        set(v) {
+            if (field != v) {
+                field = v
+                fit()
+            }
+        }
+
+    /** Toque e segura na imagem. */
+    var longPressListener: (() -> Unit)? = null
+
     private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             zoomAt(d.scaleFactor, d.focusX, d.focusY)
@@ -28,8 +40,12 @@ class ZoomImageView(context: Context) : View(context) {
     })
 
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onLongPress(e: MotionEvent) {
+            if (bmp != null && !scaler.isInProgress) longPressListener?.invoke()
+        }
+
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (curScale() > fitScale * 1.3f) fit() else zoomAt(fitScale * 3f / curScale(), e.x, e.y)
+            if (curScale() > fitScale * 1.3f || curScale() < fitScale * 0.9f) fit() else zoomAt(fitScale * 3f / curScale(), e.x, e.y)
             return true
         }
     })
@@ -50,7 +66,7 @@ class ZoomImageView(context: Context) : View(context) {
             invalidate()
             return
         }
-        fitScale = minOf(width.toFloat() / b.width, height.toFloat() / b.height)
+        fitScale = minOf(width.toFloat() / b.width, (height - topInset).coerceAtLeast(1).toFloat() / b.height)
         m.reset()
         m.postScale(fitScale, fitScale)
         clamp()
@@ -63,7 +79,7 @@ class ZoomImageView(context: Context) : View(context) {
     private fun zoomAt(f: Float, fx: Float, fy: Float) {
         if (bmp == null) return
         val cur = curScale()
-        val target = (cur * f).coerceIn(fitScale, fitScale * 12f)
+        val target = (cur * f).coerceIn(fitScale * 0.2f, fitScale * 12f) // aceita zoom − (até 20% do ajustado) e zoom +
         val k = target / cur
         m.postScale(k, k, fx, fy)
         clamp()
@@ -79,7 +95,8 @@ class ZoomImageView(context: Context) : View(context) {
         var tx = v[Matrix.MTRANS_X]
         var ty = v[Matrix.MTRANS_Y]
         tx = if (w <= width) (width - w) / 2f else tx.coerceIn(width - w, 0f)
-        ty = if (h <= height) (height - h) / 2f else ty.coerceIn(height - h, 0f)
+        // a imagem fica abaixo dos botões: centraliza na área livre; maior que ela, rola até o topo ficar logo abaixo dos botões
+        ty = if (h <= height - topInset) topInset + (height - topInset - h) / 2f else ty.coerceIn(height - h, topInset.toFloat())
         m.postTranslate(tx - v[Matrix.MTRANS_X], ty - v[Matrix.MTRANS_Y])
     }
 

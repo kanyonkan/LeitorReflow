@@ -430,7 +430,11 @@ Toques nas laterais (somente toque simples): Troca página (avança ou recua, co
 Arrasto com o dedo:
 Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido).
 No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido).
-Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias páginas."""
+Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias páginas.
+
+Figuras (PDF, EPUB, DOC, DOCX e ODT):
+Toque na figura: abre a janela de ampliação (botões −, +, Ajustar e Fechar).
+Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem como", que abre o gerenciador de arquivos para escolher o nome e o local. No PDF Original, abra a página inteira com o botão "Ver página" e use o toque longo nela."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 1.01f // vai até a base da tela: a zona inferior também aceita os toques
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -5728,6 +5732,10 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
         btn("Ajustar") { zv.fit() }
         btn("Fechar") { dlg.dismiss() }
         frame.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        // a imagem fica abaixo da faixa de botões
+        row.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) zv.topInset = b - t }
+        var shownBmp: Bitmap? = null
+        zv.longPressListener = { shownBmp?.let { askSaveImage(name, it) } }
         dlg.setContentView(frame)
         dlg.show()
         try {
@@ -5752,6 +5760,7 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
                 main.post {
                     if (!dlg.isShowing) return@post
                     wait.visibility = View.GONE
+                    shownBmp = bmp
                     if (bmp != null) zv.setBitmap(bmp) else {
                         Toast.makeText(this, "Não foi possível ampliar a figura.", Toast.LENGTH_SHORT).show()
                         dlg.dismiss()
@@ -5760,6 +5769,109 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
             }
         } catch (_: Throwable) {
         }
+    }
+
+    // ---- salvar a imagem do visualizador (toque e segura) ----
+    private class CreateImageDoc : androidx.activity.result.contract.ActivityResultContract<Pair<String, String>, Uri?>() {
+        override fun createIntent(context: Context, input: Pair<String, String>): Intent =
+            Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(input.first).putExtra(Intent.EXTRA_TITLE, input.second)
+
+        override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+            if (resultCode == RESULT_OK) intent?.data else null
+    }
+
+    private var pendingSaveName: String? = null
+    private var pendingSaveBmp: Bitmap? = null
+    private val saveImageLauncher = registerForActivityResult(CreateImageDoc()) { uri ->
+        val name = pendingSaveName
+        val bmp = pendingSaveBmp
+        pendingSaveName = null
+        pendingSaveBmp = null
+        if (uri == null || name == null) return@registerForActivityResult
+        imgExec.execute {
+            val ok = try {
+                contentResolver.openOutputStream(uri, "wt")?.use { out -> writeImageTo(name, bmp, out) } ?: false
+            } catch (_: Throwable) {
+                false
+            }
+            main.post { Toast.makeText(this, if (ok) "Imagem salva." else "Não foi possível salvar a imagem.", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    /** Extensão do arquivo original da figura quando dá para copiá-lo sem perder qualidade (JPG, PNG, WEBP, GIF); senão "png". */
+    private fun imageSaveExt(name: String): String {
+        if (name.startsWith("pdfpage:")) return "png"
+        val e = name.substringAfterLast('.', "").lowercase()
+        return if (e == "jpg" || e == "jpeg" || e == "png" || e == "webp" || e == "gif") (if (e == "jpeg") "jpg" else e) else "png"
+    }
+
+    private fun imageMime(ext: String) = when (ext) {
+        "jpg" -> "image/jpeg"; "webp" -> "image/webp"; "gif" -> "image/gif"; else -> "image/png"
+    }
+
+    /** Nome sugerido: "<documento> - figura <página>-<n>" (figura de PDF), "<documento> - <arquivo da figura>" (EPUB) ou "... página N". */
+    private fun suggestImageName(name: String, ext: String): String {
+        val doc = currentName.ifBlank { "imagem" }.replace(Regex("[\\/:*?\"<>|]"), " ").trim()
+        val part = when {
+            name.startsWith("pdfpage:") -> "página " + ((name.substring(8).toIntOrNull() ?: 0) + 1)
+            name.startsWith("/") -> {
+                val m = Regex("p(\\d+)_(?:s)?(\\d+)").find(name.substringAfterLast('/'))
+                if (m != null) "figura pág ${m.groupValues[1].toInt() + 1}-${m.groupValues[2].toInt() + 1}"
+                else "figura " + name.substringAfterLast('/').substringBeforeLast('.')
+            }
+            else -> "figura " + name.substringAfterLast('/').substringBeforeLast('.')
+        }
+        return "$doc - $part.$ext"
+    }
+
+    /** Figura de arquivo ou do EPUB em JPG/PNG/WEBP/GIF: copia o original (sem perda); senão grava o que está na tela em PNG. */
+    private fun rawImageOk(name: String): Boolean {
+        if (name.startsWith("pdfpage:")) return false
+        val e = name.substringAfterLast('.', "").lowercase()
+        return e == "jpg" || e == "jpeg" || e == "png" || e == "webp" || e == "gif"
+    }
+
+    private fun writeImageTo(name: String, bmp: Bitmap?, out: java.io.OutputStream): Boolean {
+        if (rawImageOk(name)) {
+            try {
+                if (name.startsWith("/")) {
+                    java.io.FileInputStream(name).use { it.copyTo(out) }
+                    return true
+                }
+                val zip = epubZip
+                val e = zip?.getEntry(name)
+                if (zip != null && e != null) {
+                    zip.getInputStream(e).use { it.copyTo(out) }
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val b = bmp ?: return false
+        return b.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
+
+    /** Toque e segura na imagem do visualizador: "Salvar imagem como" (escolhe nome e pasta) ou "Cancelar". */
+    private fun askSaveImage(name: String, bmp: Bitmap?) {
+        val ext = if (rawImageOk(name)) imageSaveExt(name) else "png"
+        val suggested = suggestImageName(name, ext)
+        val dlg = AlertDialog.Builder(this)
+            .setMessage("Imagem")
+            .setPositiveButton("Salvar imagem como") { _, _ ->
+                pendingSaveName = name
+                pendingSaveBmp = bmp
+                try {
+                    saveImageLauncher.launch(Pair(imageMime(ext), suggested))
+                } catch (_: Throwable) {
+                    pendingSaveName = null
+                    pendingSaveBmp = null
+                    Toast.makeText(this, "Não foi possível abrir o gerenciador de arquivos.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        dlg.show()
     }
 
     /** Desenha uma página inteira do PDF (0 = primeira) em alta resolução, para ampliar no visualizador. */
@@ -5912,6 +6024,12 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
                         lastImgTap = SystemClock.uptimeMillis()
                         showImageViewer(path)
                     }
+                    // toque longo na figura: salvar a imagem
+                    setOnLongClickListener {
+                        lastImgTap = SystemClock.uptimeMillis()
+                        askSaveImage(path, (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap)
+                        true
+                    }
                 }
                 val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 lp.bottomMargin = dp(8)
@@ -5949,9 +6067,16 @@ Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias 
                     lastImgTap = SystemClock.uptimeMillis()
                     showImageViewer(imgName)
                 }
+                h.img.setOnLongClickListener {
+                    lastImgTap = SystemClock.uptimeMillis()
+                    askSaveImage(imgName, (h.img.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap)
+                    true
+                }
             } else {
                 h.img.setOnClickListener(null)
+                h.img.setOnLongClickListener(null)
                 h.img.isClickable = false
+                h.img.isLongClickable = false
                 h.img.tag = null
                 h.img.setImageDrawable(null)
                 h.img.visibility = View.GONE
