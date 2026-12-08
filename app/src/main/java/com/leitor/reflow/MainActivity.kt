@@ -429,7 +429,8 @@ Toques nas laterais (somente toque simples): Troca página (avança ou recua, co
 
 Arrasto com o dedo:
 Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido).
-No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido)."""
+No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido).
+Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias páginas."""
         const val TAP_TOP = 0.08f
         const val TAP_BOTTOM = 1.01f // vai até a base da tela: a zona inferior também aceita os toques
         const val TEXT_DEFAULT = 16f // tamanho padrão do texto no Refluxo (antes 18f)
@@ -597,6 +598,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private var turnAfterUp = 0
     private var downY = 0f
     private var lastTouchY = 0f
+    private var downX = 0f
+    private var lastTouchX = 0f
     private var turnBase = -1 // página dominante na tela quando o gesto começou
 
     /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/13), o deslize corre várias páginas; senão troca uma só. */
@@ -606,7 +609,18 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val h = root.height
             val btn = if (indBox.visibility == View.VISIBLE && indBox.height > 0 && barVisible) h - (indBox.top + pageIndicator.top) else 0
             val top = h - maxOf(h / 13, btn)
+            if (inRightStrip) return false // faixa da direita (só no formato vertical): também corre várias páginas
             return downY < top && lastTouchY < top
+        }
+
+    /** Faixa da lateral direita (1/10 da largura, no mínimo 36 dp): no formato vertical o deslize corre várias páginas, como na zona inferior. */
+    private val inRightStrip: Boolean
+        get() {
+            if (isBook) return false
+            val w = root.width
+            if (w <= 0) return false
+            val left = w - maxOf(w / 10, dp(36))
+            return downX >= left && lastTouchX >= left
         }
 
     private fun dominantPos(): Int {
@@ -666,7 +680,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 return
             }
             val tv = lm().findViewByPosition(t)
-            if (tv != null) slideBy(0, tv.top - pageTopY(), t, false) else turnTo(t)
+            if (tv != null) slideBy(0, tv.top - entryTop(tv), t, false) else turnTo(t)
             return
         }
         val first = lm().findFirstVisibleItemPosition()
@@ -706,6 +720,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private lateinit var openBtn: Button
     private lateinit var themeBtn: Button
     private lateinit var layoutBtn: Button
+    private lateinit var imgSwitchBtn: Button // fotos: Troca Vertical/Horizontal
     private lateinit var reopenCurBtn: Button
     private lateinit var ocrBtn: Button
     private lateinit var reopenLastBtn: Button
@@ -972,7 +987,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         lastTouchY = ev.y
+        lastTouchX = ev.x
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = ev.x
             // com texto marcado, o toque (nas bordas ou no centro) só desfaz a marcação: não vira página nem mexe na barra
             selGesture = anyTextSelection()
             selDownX = ev.x
@@ -1436,6 +1453,9 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             gravity = Gravity.CENTER_VERTICAL
         }
         layoutBtn = makeBtn("") { cyclePageLayout() }
+        imgSwitchBtn = makeBtn("") { cyclePageLayout() }
+        imgSwitchBtn.textSize = 12f
+        imgSwitchBtn.visibility = View.GONE
         val centerBtn = makeBtn("Centrali-\nzar") { centerPage() }
         centerBtnRef = centerBtn
         settingsBtn = makeBtn("Configu-\nrar") { showSettings() }
@@ -1454,13 +1474,15 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         ocrBtn = makeBtn("OCR") { startOcr() }
         reopenLastBtn = makeBtn("Reabrir\núltimo arquivo") { reopenLast() }
         reopenLastBtn.textSize = 12f
-        (reopenCurBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.3f
-        (ocrBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.7f
-        (reopenLastBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.3f
+        (reopenCurBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
+        (imgSwitchBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
+        (ocrBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.6f
+        (reopenLastBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
         reopenCurBtn.visibility = View.GONE
         ocrBtn.visibility = View.GONE
         reopenLastBtn.visibility = View.GONE
         row2.addView(reopenCurBtn)
+        row2.addView(imgSwitchBtn)
         row2.addView(ocrBtn)
         row2.addView(layoutBtn)
         row2.addView(centerBtn)
@@ -1766,7 +1788,18 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         searchBtnRef.visibility = if (noDoc || docIsComic) View.GONE else View.VISIBLE
         swipeBtn.visibility = if (docIsComic && !noDoc) View.VISIBLE else View.GONE
         pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
-        layoutBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: só horizontal
+        layoutBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: têm o botão próprio (Troca)
+        imgSwitchBtn.visibility = if (docIsImage && !noDoc) View.VISIBLE else View.GONE
+        // fotos: "Centralizar" vai para a 1ª fileira, entre A− e A+; nos demais tipos fica na 2ª fileira
+        if (docIsImage && !noDoc) {
+            if (centerBtnRef.parent !== rowOne) {
+                (centerBtnRef.parent as? ViewGroup)?.removeView(centerBtnRef)
+                rowOne.addView(centerBtnRef, rowOne.indexOfChild(sizeBtns[1]))
+            }
+        } else if (centerBtnRef.parent !== rowTwo) {
+            (centerBtnRef.parent as? ViewGroup)?.removeView(centerBtnRef)
+            rowTwo.addView(centerBtnRef, rowTwo.indexOfChild(layoutBtn) + 1)
+        }
         settingsBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: sem configurações
         reopenCurBtn.visibility = if (docIsImage) View.VISIBLE else View.GONE
         ocrBtn.visibility = if (docIsImage) View.VISIBLE else View.GONE
@@ -1808,6 +1841,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         openBtn.requestLayout()
         themeBtn.text = if (night) "☀ Dia" else "☾ Noite"
         layoutBtn.text = if (isBook) "Páginas: Vertical" else "Páginas: Horizontal" // mostra para onde o toque leva
+        imgSwitchBtn.text = if (isBook) "Troca: Vertical" else "Troca: Horizontal"
     }
 
     private fun launchPicker() {
@@ -2060,6 +2094,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         // guarda a página atual para continuar nela no novo formato
         if (pendingPage < 0 && (list.adapter?.itemCount ?: 0) > 0) pendingPage = currentPage()
         pageLayout = 1 - pageLayout
+        if (docIsImage) getSharedPreferences("leitor", MODE_PRIVATE).edit().putInt("imgLayout", pageLayout).apply() // fotos: vale para todas
         saveDocSettings()
         // no modo Original mantém a centralização (deslocamento horizontal) ajustada no zoom
         val keepX = if (!reflowMode) hScroll.scrollX else 0
@@ -2129,16 +2164,15 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val dx = if (abs(d1) <= abs(d2)) d1 else d2
             if (dx != 0) list.smoothScrollBy(dx, 0)
         } else {
-            // com zoom (Original/quadrinhos) o canto superior da página vai ao canto superior da tela:
-            // topo em y = 0 (sem a margem da lista) e rolagem lateral no começo
+            // a página que entra fica com o topo em y = 0 (sem a margem da lista), com ou sem zoom, e a rolagem lateral
+            // no começo; foto: o centro dela no centro da tela
             val zoomed = !reflowMode && zoom > 1f
-            val o = v.top - (if (zoomed) 0 else pageTopY()) // senão: mesmo alvo do toque lateral
-            if (zoomed) hScroll.smoothScrollTo(0, 0)
-            val target = if (zoomed) 0 else pageTopY()
+            if (zoomed) hScroll.smoothScrollTo(if (docIsImage) ((listWidth - hScroll.width) / 2).coerceAtLeast(0) else 0, 0)
+            val o = v.top - entryTop(v)
             val nv = lm().findViewByPosition(first + 1)
             val d1 = o - off
             // topo da próxima página (com o espaço entre as páginas, que a altura sozinha não inclui)
-            val d2 = if (nv != null) nv.top - target - off else o + v.height - off
+            val d2 = if (nv != null) nv.top - entryTop(nv) - off else o + v.height - off
             val dy = if (abs(d1) <= abs(d2)) d1 else d2
             if (dy != 0) list.smoothScrollBy(0, dy)
         }
@@ -2180,7 +2214,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val dy = if (z > 1f && v.height > viewportH) {
                 (v.top + v.height / 2) - (top + viewportH / 2) // centro da página no centro da tela
             } else {
-                v.top - top // alinha ao topo da página
+                v.top - entryTop(v) // alinha ao topo da tela (foto: ao centro)
             }
             if (dy != 0) list.smoothScrollBy(0, dy)
         }
@@ -2481,7 +2515,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     return true
                 }
                 // quadrinhos com zoom, formato vertical: inércia nativa, igual à do deslize lateral
-                if (docIsComic && !isBook && zoom > 1f) {
+                if (docIsComic && !isBook && zoom > 1f && !inRightStrip) {
                     comicFling(velocityY)
                     return true
                 }
@@ -2564,7 +2598,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             val sp = if (sv != null) list.getChildAdapterPosition(sv) else RecyclerView.NO_POSITION
             return if (sp != RecyclerView.NO_POSITION) sp else lm().findFirstVisibleItemPosition().coerceAtLeast(0)
         }
-        val v = list.findChildViewUnder(list.width / 2f, list.height * 0.3f)
+        val v = list.findChildViewUnder(list.width / 2f, list.height * (if (docIsImage) 0.5f else 0.3f))
         val p = if (v != null) list.getChildAdapterPosition(v) else RecyclerView.NO_POSITION
         return if (p != RecyclerView.NO_POSITION) p else lm().findFirstVisibleItemPosition().coerceAtLeast(0)
     }
@@ -2682,7 +2716,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         if (count > p) {
             pendingPage = -1
             // formato vertical: o começo da página no mesmo ponto das trocas de página
-            lm().scrollToPositionWithOffset(p, if (isBook) 0 else pageTopY() - list.paddingTop)
+            lm().scrollToPositionWithOffset(p, if (isBook) 0 else entryOffset(p))
         }
     }
 
@@ -2694,7 +2728,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun verticalTarget(delta: Int, count: Int): Int {
         val first = lm().findFirstVisibleItemPosition().coerceAtLeast(0)
         val v = lm().findViewByPosition(first)
-        val partial = v != null && v.top < pageTopY() - dp(8)
+        val partial = v != null && v.top < entryTop(v) - dp(8)
         val t = when {
             delta > 0 -> first + delta
             partial -> first + delta + 1
@@ -2711,10 +2745,21 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
      * Onde o começo da página fica ao trocar de página no formato vertical: no Refluxo, no topo da tela
      * (a lista tem uma margem de 30 dp acima, que deixava aparecer o fim da página anterior).
      */
-    private fun pageTopY(): Int = if (reflowMode) 0 else list.paddingTop
+    private fun pageTopY(): Int = 0 // Original, quadrinhos e Refluxo: a página que entra fica com o topo no topo da tela (com ou sem zoom)
+
+    /** Onde o topo da página [v] fica ao entrar: topo da tela; fotos entram com o centro da foto no centro da tela. */
+    private fun entryTop(v: View?): Int = if (docIsImage && v != null) (list.height - v.height) / 2 else pageTopY()
+
+    /** Deslocamento para scrollToPositionWithOffset da página [t] (foto: altura estimada pela proporção da imagem). */
+    private fun entryOffset(t: Int): Int {
+        if (!docIsImage) return pageTopY() - list.paddingTop
+        val sz = sizes.getOrNull(t)
+        val h = if (sz != null && sz[0] > 0) (listWidth.toLong() * sz[1] / sz[0]).toInt() else 0
+        return (list.height - h) / 2 - list.paddingTop
+    }
 
     private fun turnTo(t: Int) {
-        val off = if (isBook) 0 else pageTopY() - list.paddingTop
+        val off = if (isBook) 0 else entryOffset(t)
         lm().scrollToPositionWithOffset(t, off)
         // confere uma vez: se a lista ficou parada fora da página, repete o pedido
         list.postDelayed({
@@ -2722,6 +2767,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 list.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
                 lm().findFirstVisibleItemPosition() != t
             ) lm().scrollToPositionWithOffset(t, off)
+            else if (docIsImage && !isBook) list.post { alignToPage(t) } // foto: acerta o centro com a altura real
         }, 80)
     }
 
@@ -2761,17 +2807,20 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             return
         }
         val newRange = tvH - vpH
-        val newOff = if (newRange > 0) (frac * newRange).toInt() else 0
+        // foto: entra com o centro dela no centro da tela (qualquer zoom); páginas e quadrinhos: mesma posição relativa
+        val imgT = if (docIsImage) (vpH - tvH) / 2 else 0
+        val newOff = if (docIsImage) 0 else if (newRange > 0) (frac * newRange).toInt() else 0
         snapAfterFling = false
         alignTarget = -1
-        list.smoothScrollBy(0, tvTop + newOff, null, 140)
+        if (docIsImage) hScroll.smoothScrollTo(((listWidth - hScroll.width) / 2).coerceAtLeast(0), 0)
+        list.smoothScrollBy(0, tvTop + newOff - imgT, null, 140)
         list.postDelayed({
             if (list.scrollState != RecyclerView.SCROLL_STATE_IDLE) return@postDelayed
             val v2 = lm().findViewByPosition(t)
             if (v2 == null) {
-                lm().scrollToPositionWithOffset(t, -newOff - list.paddingTop)
+                lm().scrollToPositionWithOffset(t, imgT - newOff - list.paddingTop)
             } else {
-                val d = v2.top + newOff
+                val d = v2.top + newOff - (if (docIsImage) (vpH - v2.height) / 2 else 0)
                 if (abs(d) > 1) list.scrollBy(0, d)
             }
         }, 450)
@@ -2814,7 +2863,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             if (loadingVertical) {
                 glideToPage(t)
             } else if (tv != null) {
-                slideBy(0, tv.top - pageTopY(), t, false)
+                slideBy(0, tv.top - entryTop(tv), t, false)
             } else {
                 turnTo(t)
             }
@@ -2952,7 +3001,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
     private fun applyJump(t: Int) {
         if ((list.adapter?.itemCount ?: 0) <= t) return
         dropFocus()
-        lm().scrollToPositionWithOffset(t, if (isBook) 0 else pageTopY() - list.paddingTop)
+        lm().scrollToPositionWithOffset(t, if (isBook) 0 else entryOffset(t))
         if (reflowMode && isBook) hScroll.scrollTo(0, 0)
     }
 
@@ -2967,7 +3016,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             }
             val tv = lm().findViewByPosition(t)
             val ok = lm().findFirstVisibleItemPosition() == t && tv != null &&
-                (if (isBook) abs(tv.left) <= 1 else abs(tv.top - pageTopY()) <= 1)
+                (if (isBook) abs(tv.left) <= 1 else abs(tv.top - entryTop(tv)) <= 1)
             if (ok || tries <= 0) {
                 endGlide(t)
             } else {
@@ -3023,14 +3072,14 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         if (t < 0 || (list.adapter?.itemCount ?: 0) <= t) return
         val tv = lm().findViewByPosition(t)
         if (tv == null) {
-            lm().scrollToPositionWithOffset(t, if (isBook) 0 else pageTopY() - list.paddingTop)
+            lm().scrollToPositionWithOffset(t, if (isBook) 0 else entryOffset(t))
             return
         }
         if (isBook) {
             if (reflowMode) (tv as? ScrollView)?.scrollTo(0, 0)
             if (tv.left != 0) list.scrollBy(tv.left, 0)
         } else {
-            val d = tv.top - pageTopY()
+            val d = tv.top - entryTop(tv)
             if (abs(d) > 1) list.scrollBy(0, d)
         }
     }
@@ -3256,7 +3305,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         // aplica os ajustes lembrados deste PDF (ou o padrão)
         val savedReflow = keepMode && dp0.getBoolean(dk("reflow"), false)
         val newReflow = !docIsComic && !(docIsOdt && odtApprox) && (docIsEpub || docIsDocx || savedReflow)
-        val newLayout = if (keepLayout && !docIsImage) dp0.getInt(dk("layout"), 1).coerceIn(0, 1) else 1
+        val newLayout = if (docIsImage) dp0.getInt("imgLayout", 1).coerceIn(0, 1)
+        else if (keepLayout) dp0.getInt(dk("layout"), 1).coerceIn(0, 1) else 1
         val newZoom = if (keepZoom) dp0.getFloat(dk("zoom"), 1f).coerceIn(ZOOM_MIN, ZOOM_MAX) else 1f
         val newText = if (keepZoom) dp0.getFloat(dk("textSp"), TEXT_DEFAULT).coerceIn(TEXT_MIN, TEXT_MAX) else TEXT_DEFAULT
         val newNight = keepNight && dp0.getBoolean(dk("night"), false)
@@ -3338,7 +3388,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         val scanFigsNow = scanFigs
         figUri = uri
-        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs5" else currentKey)
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs6" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -3731,10 +3781,12 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val gl = st.pageGlyphs().filter { it.ch.isNotBlank() && it.size > 0f }
         val pageH = st.pageHeightPt
         val pageW = st.pageWidthPt
-        if (gl.size < 20 || pageH <= 0f || pageW <= 0f) return emptyList()
+        if (pageH <= 0f || pageW <= 0f) return emptyList()
+        // poucas letras (capa, página só com figura): vale se a página tem imagem; senão não é PDF escaneado
+        if (gl.size < 20 && fi == null && st.doSeen.isEmpty()) return emptyList()
         // faixas verticais ocupadas por linhas de texto (em pontos)
         val sizes = gl.map { it.size }.sorted()
-        val med = sizes[sizes.size / 2]
+        val med = if (sizes.isEmpty()) 10f else sizes[sizes.size / 2]
         val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size, 1f) }.sortedBy { it[0] }
         val bands = ArrayList<FloatArray>()
         for (a in iv) {
@@ -3760,13 +3812,17 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         // espaços sem texto: no meio da página a partir de 10% da altura; no topo/rodapé só se bem maiores (margem)
         val gaps = ArrayList<FloatArray>()
-        if (bands.first()[0] > 0.18f * pageH) gaps.add(floatArrayOf(0f, bands.first()[0]))
-        for (k in 0 until bands.size - 1) {
-            val g0 = bands[k][1]
-            val g1 = bands[k + 1][0]
-            if (g1 - g0 >= maxOf(0.10f * pageH, 3.5f * med)) gaps.add(floatArrayOf(g0, g1))
+        if (bands.isEmpty()) {
+            gaps.add(floatArrayOf(0f, pageH))
+        } else {
+            if (bands.first()[0] > 0.18f * pageH) gaps.add(floatArrayOf(0f, bands.first()[0]))
+            for (k in 0 until bands.size - 1) {
+                val g0 = bands[k][1]
+                val g1 = bands[k + 1][0]
+                if (g1 - g0 >= maxOf(0.10f * pageH, 3.5f * med)) gaps.add(floatArrayOf(g0, g1))
+            }
+            if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
         }
-        if (pageH - bands.last()[1] > 0.18f * pageH) gaps.add(floatArrayOf(bands.last()[1], pageH))
         if (gaps.isEmpty()) return emptyList() // sem espaços sem texto: nem abre a imagem da página
         val w0 = fi?.img?.getWidth() ?: 0
         val h0 = fi?.img?.getHeight() ?: 0
@@ -3841,6 +3897,33 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                     try { f.delete() } catch (_: Throwable) {}
                 }
             }
+            // capa / página quase só de imagem (fundo escuro ou colorido, com o título sobre a foto): a página inteira é a figura
+            if (gl.size <= 60) {
+                var dark = 0
+                var tot = 0
+                var yy = 0
+                while (yy < bh) {
+                    var xx = 0
+                    while (xx < bw) {
+                        val c = bmp.getPixel(xx, yy)
+                        if ((299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000 < 200) dark++
+                        tot++
+                        xx += 8
+                    }
+                    yy += 8
+                }
+                if (tot > 0 && dark > 0.35f * tot) {
+                    out.clear()
+                    val f = File(dir, "p%05d_s0.jpg".format(page))
+                    try {
+                        dir.mkdirs()
+                        java.io.FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                        out.add(f.path)
+                    } catch (t: Throwable) {
+                        try { f.delete() } catch (_: Throwable) {}
+                    }
+                }
+            }
         } finally {
             bmp.recycle()
             try { android.os.Process.setThreadPriority(oldPrio) } catch (_: Throwable) {}
@@ -3856,10 +3939,11 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val area = st.pageAreaPt
         // PDF escaneado com OCR (a página é uma imagem, às vezes JPEG2000 dentro de Form, recortada): a página é desenhada
         // pelo leitor nativo e as figuras são achadas nos espaços sem texto, mesmo em páginas com pouco texto
-        if (scan && st.pageGlyphs().size >= 20) {
+        if (scan) {
             val full0 = st.foundImages.filter { area > 0f && it.wPt * it.hPt > 0.6f * area }
                 .maxByOrNull { it.wPt * it.hPt }
-            if (full0 != null || st.foundImages.isEmpty()) {
+            val enough = st.pageGlyphs().size >= 20 || full0 != null || st.doSeen.isNotEmpty()
+            if (enough && (full0 != null || st.foundImages.isEmpty())) {
                 val r = try { detectScannedFigures(st, full0, page, dir) } catch (_: Throwable) { emptyList() }
                 if (r.isNotEmpty() || textLen > 200) return r
             }
