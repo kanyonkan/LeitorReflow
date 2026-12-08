@@ -3338,7 +3338,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         }
         val scanFigsNow = scanFigs
         figUri = uri
-        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs3" else currentKey)
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs4" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -3710,7 +3710,7 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 }
                 val pr = figPr ?: return null
                 if (i < 0 || i >= pr.pageCount) return null
-                val w = 1100
+                val w = 1500
                 val h = (w * pageH / pageW).toInt().coerceIn(200, 3000)
                 val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 b.eraseColor(Color.WHITE)
@@ -3735,14 +3735,27 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         // faixas verticais ocupadas por linhas de texto (em pontos)
         val sizes = gl.map { it.size }.sorted()
         val med = sizes[sizes.size / 2]
-        val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size) }.sortedBy { it[0] }
+        val iv = gl.map { floatArrayOf(it.y - 0.85f * it.size, it.y + 0.3f * it.size, 1f) }.sortedBy { it[0] }
         val bands = ArrayList<FloatArray>()
         for (a in iv) {
             val last = bands.lastOrNull()
             if (last != null && a[0] <= last[1] + 0.6f * med) {
                 if (a[1] > last[1]) last[1] = a[1]
+                last[2] += 1f
             } else {
-                bands.add(floatArrayOf(a[0], a[1]))
+                bands.add(floatArrayOf(a[0], a[1], 1f))
+            }
+        }
+        // rótulo curto dentro da figura (ex.: "Lordose" ao lado de uma seta): não deve partir a figura em duas
+        run {
+            val minGap = maxOf(0.10f * pageH, 3.5f * med)
+            var k = 0
+            while (k < bands.size - 1) {
+                val b = bands[k]
+                val small = b[2] <= 14f && b[1] - b[0] <= 2.2f * med
+                val gapAfter = bands[k + 1][0] - b[1]
+                val gapBefore = if (k == 0) b[0] else b[0] - bands[k - 1][1]
+                if (small && gapAfter >= minGap && gapBefore >= minGap) bands.removeAt(k) else k++
             }
         }
         // espaços sem texto: no meio da página a partir de 10% da altura; no topo/rodapé só se bem maiores (margem)
@@ -5802,7 +5815,25 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
                 val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 lp.bottomMargin = dp(8)
                 h.imgs.addView(iv, lp)
-                loadEpubImage(path) { bmp -> if (iv.tag == path) iv.setImageBitmap(bmp) }
+                loadEpubImage(path) { bmp ->
+                    if (iv.tag == path) {
+                        iv.setImageBitmap(bmp)
+                        // recorte de PDF escaneado: mostra no tamanho que tinha na página, sem ampliar além disso
+                        if (bmp != null && path.contains("_s")) {
+                            val avail = if (h.imgs.width > 0) h.imgs.width else resources.displayMetrics.widthPixels
+                            val ob = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            try { android.graphics.BitmapFactory.decodeFile(path, ob) } catch (_: Throwable) {}
+                            val realW = if (ob.outWidth > 0) ob.outWidth else bmp.width
+                            val frac = (realW / 1500f).coerceIn(0.35f, 1f)
+                            val l = iv.layoutParams as? LinearLayout.LayoutParams
+                            if (l != null) {
+                                l.width = (avail * frac).toInt()
+                                l.gravity = android.view.Gravity.CENTER_HORIZONTAL
+                                iv.layoutParams = l
+                            }
+                        }
+                    }
+                }
             }
 
             // EPUB: página com figura
