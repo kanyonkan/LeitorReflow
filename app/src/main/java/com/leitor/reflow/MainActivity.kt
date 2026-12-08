@@ -3337,7 +3337,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
             updatePageIndicator()
         }
         val scanFigsNow = scanFigs
-        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs1" else currentKey)
+        figUri = uri
+        val cacheFile = reflowCacheFile(if (scanFigsNow) currentKey + "|figs2" else currentKey)
         val imgDir = File(cacheFile.parentFile, "img_" + cacheFile.name.removeSuffix(".bin")) // figuras extraídas do PDF
         val startHint = pendingPage // página em que você está: é extraída primeiro
 
@@ -3686,6 +3687,42 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         return String(b, Charsets.UTF_8)
     }
 
+    @Volatile private var figUri: Uri? = null
+    private val figPrLock = Any()
+    private var figPr: PdfRenderer? = null
+    private var figPrFd: ParcelFileDescriptor? = null
+    private var figPrUri: Uri? = null
+
+    /** Desenha a página [i] (0-based) com o leitor nativo, ~1100 px de largura; null se não der. */
+    private fun renderFigPage(i: Int, pageW: Float, pageH: Float): Bitmap? {
+        val u = figUri ?: return null
+        if (pageW <= 0f || pageH <= 0f) return null
+        return try {
+            synchronized(figPrLock) {
+                if (figPr == null || figPrUri != u) {
+                    try { figPr?.close() } catch (_: Throwable) {}
+                    try { figPrFd?.close() } catch (_: Throwable) {}
+                    figPr = null; figPrFd = null
+                    val fd = contentResolver.openFileDescriptor(u, "r") ?: return null
+                    figPrFd = fd
+                    figPr = PdfRenderer(fd)
+                    figPrUri = u
+                }
+                val pr = figPr ?: return null
+                if (i < 0 || i >= pr.pageCount) return null
+                val w = 1100
+                val h = (w * pageH / pageW).toInt().coerceIn(200, 3000)
+                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                b.eraseColor(Color.WHITE)
+                val pg = pr.openPage(i)
+                try { pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } finally { pg.close() }
+                b
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /**
      * PDF escaneado com texto (OCR): acha trechos da página sem texto que têm "tinta" (provável figura) e recorta
      * esse trecho da imagem da página. Aproximado: figuras com texto de OCR por cima não são achadas.
@@ -3722,7 +3759,8 @@ No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (av
         val h0 = fi.img.getHeight()
         var sub = 1
         while ((w0 / sub).toLong() * (h0 / sub) > 2_000_000L) sub++
-        val bmp: Bitmap = (try {
+        // 1º: o leitor nativo desenha a página como ela aparece (recortes, imagens JPEG2000, camadas); 2º: decodifica a imagem
+        val bmp: Bitmap = renderFigPage(page, pageW, pageH) ?: (try {
             if (sub == 1) fi.img.getImage() else fi.img.getImage(null, sub)
         } catch (_: Throwable) {
             null
