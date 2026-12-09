@@ -2059,9 +2059,16 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             reflowAdapter.notifyDataSetChanged()
             updatePageIndicator()
         } else if (docIsImage) {
-            // fotos: passos proporcionais (o zoom vai bem mais longe)
-            var nz = if (dir > 0) zoom * 1.25f else zoom / 1.25f
-            if (abs(nz - 1f) < 0.08f) nz = 1f
+            // fotos: abaixo de x1 os degraus de 1/16 (como nos demais arquivos); acima, degraus de 25% (1; 1,25; 1,56; 1,95…)
+            val eps = 0.001f
+            val levels = ArrayList<Float>()
+            var k = ZOOM_MIN * 16f
+            while (k < 16f - eps) { levels.add(k * ZOOM_UNIT); k += 1f }
+            var z = 1f
+            while (z < zoomMax() - eps) { levels.add(z); z *= 1.25f }
+            levels.add(zoomMax())
+            val nz = if (dir > 0) levels.firstOrNull { it > zoom + eps } ?: zoomMax()
+                     else levels.lastOrNull { it < zoom - eps } ?: ZOOM_MIN
             setZoom(nz, resources.displayMetrics.widthPixels / 2f)
         } else {
             val sp = snapLevel(zoom * 16f, dir)
