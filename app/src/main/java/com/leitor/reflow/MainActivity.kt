@@ -58,6 +58,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import android.os.Environment
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -5473,8 +5474,25 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
         cb?.invoke(r.resultCode == RESULT_OK)
     }
 
-    private fun deleteImageFile(f: File, copy: Boolean) {
+    private var pendingDelFile: File? = null
+    private var pendingDelCopy = false
+    private val writePermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        val pf = pendingDelFile
+        pendingDelFile = null
+        if (pf != null) deleteImageFile(pf, pendingDelCopy, true)
+    }
+
+    private fun deleteImageFile(f: File, copy: Boolean, permAsked: Boolean = false) {
         ImageFiles.appCtx = applicationContext
+        // Android 10 e anteriores: apagar arquivos de outros apps exige a permissão de gravação
+        if (!permAsked && android.os.Build.VERSION.SDK_INT <= 29 &&
+            checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDelFile = f
+            pendingDelCopy = copy
+            writePermLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
         val origUri = currentUri
         val p0 = currentPage()
         val rest = comicFiles.filter { it.path != f.path }
@@ -5486,7 +5504,13 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
                 else open(Uri.fromFile(rest[p0.coerceIn(0, rest.size - 1)]))
             }
         }
-        val failed = { Toast.makeText(this, "Não foi possível deletar o arquivo.", Toast.LENGTH_LONG).show() }
+        val failed = {
+            val t = if (!copy) f else origUri?.let { ImageFiles.realFile(this, it) }
+            val info = if (t != null) " (${t.path}; ainda existe: ${t.exists()}; gravação liberada: ${
+                if (android.os.Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+                else checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED})" else ""
+            Toast.makeText(this, "Não foi possível deletar o arquivo$info.", Toast.LENGTH_LONG).show()
+        }
         Thread {
             // arquivo real: o próprio, ou (cópia interna) o de origem
             val target: File? = if (!copy) f else origUri?.let { ImageFiles.realFile(this, it) }
@@ -5531,7 +5555,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
                                 if (good) {
                                     Thread {
                                         val d = try { contentResolver.delete(u, null, null) > 0 } catch (_: Throwable) { false }
-                                        main.post { if (d || (target != null && !target.exists())) { finishCopy(); afterDelete() } else failed() }
+                                        main.post { if ((d || target == null) && (target == null || !target.exists())) { finishCopy(); afterDelete() } else failed() }
                                     }.start()
                                 } else failed()
                             }
@@ -5543,6 +5567,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             } catch (_: Throwable) {
                 ok = false
             }
+            if (ok && target != null && target.exists()) ok = false // o índice foi alterado, mas o arquivo continua
             if (ok) { finishCopy(); main.post { afterDelete() } } else main.post { failed() }
         }.start()
     }
