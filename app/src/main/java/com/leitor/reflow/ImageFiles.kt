@@ -73,6 +73,14 @@ object ImageFiles {
         }
     }
 
+    /** Apaga pelo índice de mídia quando File.delete() não é permitido. */
+    fun deleteViaMediaStore(f: File): Boolean = try {
+        val uri = queryUri(f)
+        uri != null && appCtx.contentResolver.delete(uri, null, null) > 0
+    } catch (_: Throwable) {
+        false
+    }
+
     fun isSvg(f: File) = f.name.lowercase().endsWith(".svg")
 
     /** Caminho real do arquivo no armazenamento (para listar as outras fotos da pasta), ou null. */

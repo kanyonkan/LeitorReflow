@@ -432,6 +432,8 @@ Nos 9/10 superiores da tela: troca página (avança ou recua conforme o sentido)
 No 1/10 inferior: avança várias páginas, conforme a velocidade de arrasto (avança ou recua conforme o sentido).
 Na faixa da lateral direita (só no formato vertical): o mesmo, avança várias páginas.
 
+Em arquivos de imagem (JPG, PNG, GIF...) o toque longo exibe as informações do arquivo e permite deletar.
+
 Figuras (PDF, EPUB, DOC, DOCX e ODT):
 Toque na figura: abre a janela de ampliação (botões −, +, Ajustar e Fechar).
 Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem como", que abre o gerenciador de arquivos para escolher o nome e o local. No PDF Original não é possível salvar a imagem diretamente com o toque longo. Mude para Refluxo. Então use o toque longo nela. Caso deseje copiar a página inteira, toque no botão "Ver página". Então use o toque longo nela."""
@@ -5441,19 +5443,70 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             sb.append("Local: ").append(folder).append("\n\n")
             sb.append("Tamanho: ").append(fmtBytes(bytes)).append("\n\n")
             sb.append("Resolução: ").append(res)
-            val fullPath = if (copy) name else f.path
             main.post {
                 if (isFinishing) return@post
                 AlertDialog.Builder(this)
                     .setTitle("Informações da foto")
                     .setMessage(sb.toString())
-                    .setNeutralButton("Copiar caminho") { _, _ ->
-                        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("caminho", fullPath))
-                        Toast.makeText(this, "Caminho copiado.", Toast.LENGTH_SHORT).show()
-                    }
+                    .setNeutralButton("Deletar arquivo") { _, _ -> confirmDeleteImage(f, copy, name) }
                     .setPositiveButton("Fechar", null)
                     .show()
+            }
+        }.start()
+    }
+
+    /** Foto: pede confirmação e deleta o arquivo que está na tela. */
+    private fun confirmDeleteImage(f: File, copy: Boolean, name: String) {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("Deletar arquivo?")
+            .setMessage("O arquivo \"$name\" será apagado do aparelho. Esta ação não pode ser desfeita.")
+            .setPositiveButton("Deletar") { _, _ -> deleteImageFile(f, copy) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun deleteImageFile(f: File, copy: Boolean) {
+        ImageFiles.appCtx = applicationContext
+        val origUri = currentUri
+        Thread {
+            var ok = false
+            try {
+                if (!copy) {
+                    ok = f.delete() || !f.exists()
+                    if (!ok) ok = ImageFiles.deleteViaMediaStore(f)
+                } else {
+                    // cópia interna: tenta apagar o arquivo de origem pelo endereço recebido
+                    val u = origUri
+                    if (u != null && u.scheme == "content") {
+                        ok = try {
+                            if (android.provider.DocumentsContract.isDocumentUri(this, u))
+                                android.provider.DocumentsContract.deleteDocument(contentResolver, u)
+                            else contentResolver.delete(u, null, null) > 0
+                        } catch (_: Throwable) { false }
+                    } else if (u != null && u.scheme == "file") {
+                        ok = u.path?.let { File(it).let { x -> x.delete() || !x.exists() } } ?: false
+                    }
+                    if (ok) try { f.delete() } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {
+                ok = false
+            }
+            if (ok) try { android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(f.path), null, null) } catch (_: Throwable) {}
+            main.post {
+                if (isFinishing) return@post
+                if (!ok) {
+                    Toast.makeText(this, "Não foi possível deletar o arquivo.", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                Toast.makeText(this, "Arquivo deletado.", Toast.LENGTH_SHORT).show()
+                val p = currentPage()
+                val rest = comicFiles.filter { it.path != f.path }
+                if (copy || rest.isEmpty()) {
+                    finish() // não há mais fotos para mostrar
+                } else {
+                    open(Uri.fromFile(rest[p.coerceIn(0, rest.size - 1)]))
+                }
             }
         }.start()
     }
