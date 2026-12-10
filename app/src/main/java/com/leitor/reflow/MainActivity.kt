@@ -5466,48 +5466,84 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             .show()
     }
 
+    private var deleteDone: ((Boolean) -> Unit)? = null
+    private val deleteLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val cb = deleteDone
+        deleteDone = null
+        cb?.invoke(r.resultCode == RESULT_OK)
+    }
+
     private fun deleteImageFile(f: File, copy: Boolean) {
         ImageFiles.appCtx = applicationContext
         val origUri = currentUri
+        val p0 = currentPage()
+        val rest = comicFiles.filter { it.path != f.path }
+        val afterDelete = {
+            try { android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(f.path), null, null) } catch (_: Throwable) {}
+            if (!isFinishing) {
+                Toast.makeText(this, "Arquivo deletado.", Toast.LENGTH_SHORT).show()
+                if (copy || rest.isEmpty()) finish() // não há mais fotos para mostrar
+                else open(Uri.fromFile(rest[p0.coerceIn(0, rest.size - 1)]))
+            }
+        }
+        val failed = { Toast.makeText(this, "Não foi possível deletar o arquivo.", Toast.LENGTH_LONG).show() }
         Thread {
+            // arquivo real: o próprio, ou (cópia interna) o de origem
+            val target: File? = if (!copy) f else origUri?.let { ImageFiles.realFile(this, it) }
             var ok = false
             try {
-                if (!copy) {
-                    ok = f.delete() || !f.exists()
-                    if (!ok) ok = ImageFiles.deleteViaMediaStore(f)
-                } else {
-                    // cópia interna: tenta apagar o arquivo de origem pelo endereço recebido
-                    val u = origUri
-                    if (u != null && u.scheme == "content") {
-                        ok = try {
-                            if (android.provider.DocumentsContract.isDocumentUri(this, u))
-                                android.provider.DocumentsContract.deleteDocument(contentResolver, u)
-                            else contentResolver.delete(u, null, null) > 0
-                        } catch (_: Throwable) { false }
-                    } else if (u != null && u.scheme == "file") {
-                        ok = u.path?.let { File(it).let { x -> x.delete() || !x.exists() } } ?: false
+                if (target != null) ok = target.delete() || !target.exists()
+            } catch (_: Throwable) {}
+            if (ok) {
+                if (copy) try { f.delete() } catch (_: Throwable) {}
+                main.post { afterDelete() }
+                return@Thread
+            }
+            // sem permissão de gravação direta: apaga pelo índice de mídia, com a autorização do Android
+            var uri: Uri? = null
+            try { if (target != null) uri = ImageFiles.mediaUri(target) } catch (_: Throwable) {}
+            if (uri == null && origUri != null && origUri.scheme == "content") uri = origUri
+            val u = uri
+            if (u == null) {
+                main.post { failed() }
+                return@Thread
+            }
+            val finishCopy = { if (copy) try { f.delete() } catch (_: Throwable) {} }
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val ps = android.provider.MediaStore.createDeleteRequest(contentResolver, listOf(u)).intentSender
+                    main.post {
+                        deleteDone = { good -> if (good) { finishCopy(); afterDelete() } else failed() }
+                        try { deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(ps).build()) } catch (_: Throwable) { deleteDone = null; failed() }
                     }
-                    if (ok) try { f.delete() } catch (_: Throwable) {}
+                    return@Thread
+                }
+                // Android 10 e anteriores: tenta apagar; se pedir autorização, mostra o aviso do sistema
+                try {
+                    if (u.scheme == "content" && android.provider.DocumentsContract.isDocumentUri(this, u)) {
+                        ok = android.provider.DocumentsContract.deleteDocument(contentResolver, u)
+                    } else ok = contentResolver.delete(u, null, null) > 0
+                } catch (e: Throwable) {
+                    if (android.os.Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) {
+                        val ps = e.userAction.actionIntent.intentSender
+                        main.post {
+                            deleteDone = { good ->
+                                if (good) {
+                                    Thread {
+                                        val d = try { contentResolver.delete(u, null, null) > 0 } catch (_: Throwable) { false }
+                                        main.post { if (d || (target != null && !target.exists())) { finishCopy(); afterDelete() } else failed() }
+                                    }.start()
+                                } else failed()
+                            }
+                            try { deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(ps).build()) } catch (_: Throwable) { deleteDone = null; failed() }
+                        }
+                        return@Thread
+                    }
                 }
             } catch (_: Throwable) {
                 ok = false
             }
-            if (ok) try { android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(f.path), null, null) } catch (_: Throwable) {}
-            main.post {
-                if (isFinishing) return@post
-                if (!ok) {
-                    Toast.makeText(this, "Não foi possível deletar o arquivo.", Toast.LENGTH_LONG).show()
-                    return@post
-                }
-                Toast.makeText(this, "Arquivo deletado.", Toast.LENGTH_SHORT).show()
-                val p = currentPage()
-                val rest = comicFiles.filter { it.path != f.path }
-                if (copy || rest.isEmpty()) {
-                    finish() // não há mais fotos para mostrar
-                } else {
-                    open(Uri.fromFile(rest[p.coerceIn(0, rest.size - 1)]))
-                }
-            }
+            if (ok) { finishCopy(); main.post { afterDelete() } } else main.post { failed() }
         }.start()
     }
 

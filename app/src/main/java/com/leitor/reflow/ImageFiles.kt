@@ -73,12 +73,16 @@ object ImageFiles {
         }
     }
 
-    /** Apaga pelo índice de mídia quando File.delete() não é permitido. */
-    fun deleteViaMediaStore(f: File): Boolean = try {
-        val uri = queryUri(f)
-        uri != null && appCtx.contentResolver.delete(uri, null, null) > 0
-    } catch (_: Throwable) {
-        false
+    /** Endereço do arquivo no índice de mídia (imagens primeiro, depois todos os arquivos), ou null. */
+    @Suppress("DEPRECATION")
+    fun mediaUri(f: File): Uri? {
+        try {
+            val img = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            appCtx.contentResolver.query(img, arrayOf(MediaStore.MediaColumns._ID), MediaStore.MediaColumns.DATA + "=?", arrayOf(f.path), null)?.use {
+                if (it.moveToFirst()) return ContentUris.withAppendedId(img, it.getLong(0))
+            }
+        } catch (_: Throwable) {}
+        return queryUri(f)
     }
 
     fun isSvg(f: File) = f.name.lowercase().endsWith(".svg")
