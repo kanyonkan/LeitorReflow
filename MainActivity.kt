@@ -5525,7 +5525,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             }
             for (a in alts) a.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val ch = Intent.createChooser(main0, "Abrir local com")
-                .putExtra(Intent.EXTRA_ALTERNATE_INTENTS, alts.toTypedArray())
+                .putExtra(Intent.EXTRA_ALTERNATE_INTENTS, arrayOf<android.os.Parcelable>(*alts.toTypedArray()))
             Toast.makeText(this, "Pasta: ${dir.path}", Toast.LENGTH_LONG).show()
             startActivity(ch)
             return
