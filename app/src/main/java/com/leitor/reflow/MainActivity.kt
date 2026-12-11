@@ -5507,6 +5507,24 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             startActivity(i)
             true
         } catch (_: Throwable) { false }
+        // 0) lista todos os gerenciadores de arquivos instalados, para o usuário escolher
+        try { android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder().build()) } catch (_: Throwable) {}
+        try {
+            val dUri = Uri.fromFile(dir)
+            val main0 = Intent(Intent.ACTION_VIEW).setDataAndType(docUri, "vnd.android.document/directory")
+            val alts = arrayOf(
+                Intent(Intent.ACTION_VIEW).setDataAndType(dUri, "resource/folder"),
+                Intent(Intent.ACTION_VIEW).setDataAndType(dUri, "vnd.android.document/directory"),
+                Intent(Intent.ACTION_VIEW).setDataAndType(docUri, "resource/folder"),
+                Intent(Intent.ACTION_VIEW).setDataAndType(dUri, "application/x-directory")
+            )
+            for (a in alts) a.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            main0.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val ch = Intent.createChooser(main0, "Abrir local com")
+                .putExtra(Intent.EXTRA_ALTERNATE_INTENTS, alts)
+            startActivity(ch)
+            return
+        } catch (_: Throwable) {}
         // 1) gerenciadores que aceitam o endereço do documento (pasta)
         for (t in listOf("vnd.android.document/directory", "resource/folder", "application/x-directory")) {
             if (go(Intent(Intent.ACTION_VIEW).setDataAndType(docUri, t))) return
