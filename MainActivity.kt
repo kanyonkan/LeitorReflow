@@ -2316,6 +2316,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             .setTitle("Neste arquivo:")
             .setView(box)
             .setNeutralButton("Abrir local") { _, _ -> openFileLocation(null) }
+            .setNegativeButton("Teste local") { _, _ -> showLocalDiag() }
             .setPositiveButton("Fechar", null)
             .show()
     }
@@ -5557,6 +5558,64 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             cm.setPrimaryClip(android.content.ClipData.newPlainText("caminho", f.path))
         } catch (_: Throwable) {}
         Toast.makeText(this, "Não foi possível abrir o gerenciador de arquivos. Caminho copiado: ${f.path}", Toast.LENGTH_LONG).show()
+    }
+
+    /** TESTE: mostra quais aplicativos respondem a cada tipo de pedido de pasta/arquivo (para ajustar o "Abrir local"). */
+    private fun showLocalDiag() {
+        val sb = StringBuilder("Versão teste: abrir-local v4\n")
+        val f: File? = currentUri?.let { try { ImageFiles.realFile(this, it) } catch (_: Throwable) { null } }
+        val dir = f?.parentFile
+        sb.append("Arquivo: ").append(f?.path ?: "(desconhecido)").append("\n\n")
+        val docId = dir?.path?.let { pth ->
+            when {
+                pth.startsWith("/storage/emulated/0") -> "primary:" + pth.removePrefix("/storage/emulated/0").trimStart('/')
+                pth.startsWith("/storage/") -> { val r = pth.removePrefix("/storage/"); val i = r.indexOf('/'); if (i < 0) "$r:" else r.substring(0, i) + ":" + r.substring(i + 1) }
+                else -> null
+            }
+        }
+        val docUri = docId?.let { android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", it) }
+        val dUri = dir?.let { Uri.fromFile(it) }
+        val tests = ArrayList<Pair<String, Intent>>()
+        tests.add("OPEN_DOCUMENT */*" to Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
+        tests.add("GET_CONTENT */*" to Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"))
+        tests.add("OPEN_DOCUMENT_TREE" to Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
+        if (docUri != null) {
+            for (t in listOf("vnd.android.document/directory", "resource/folder", "application/x-directory"))
+                tests.add("VIEW doc:// $t" to Intent(Intent.ACTION_VIEW).setDataAndType(docUri, t))
+        }
+        if (dUri != null) {
+            for (t in listOf("resource/folder", "vnd.android.document/directory", "application/x-directory", "*/*"))
+                tests.add("VIEW file:// $t" to Intent(Intent.ACTION_VIEW).setDataAndType(dUri, t))
+        }
+        for ((name, it) in tests) {
+            sb.append(name).append(":\n")
+            try {
+                val l = packageManager.queryIntentActivities(it, android.content.pm.PackageManager.MATCH_ALL)
+                if (l.isEmpty()) sb.append("   (nenhum)\n")
+                for (r in l) sb.append("   ").append(r.activityInfo.packageName).append("\n")
+            } catch (e: Throwable) { sb.append("   erro: ").append(e.message).append("\n") }
+        }
+        sb.append("\nApps de arquivos instalados:\n")
+        try {
+            for (pi in packageManager.getInstalledPackages(0)) {
+                val n = pi.packageName.lowercase()
+                if (n.contains("file") || n.contains("explorer") || n.contains("documentsui") || n.contains("manager")) sb.append("   ").append(pi.packageName).append("\n")
+            }
+        } catch (e: Throwable) { sb.append("   erro: ").append(e.message).append("\n") }
+        val txt = sb.toString()
+        val tv = TextView(this).apply { text = txt; textSize = 13f; setPadding(dp(16), dp(8), dp(16), dp(8)); setTextIsSelectable(true) }
+        val sv = ScrollView(this)
+        sv.addView(tv)
+        AlertDialog.Builder(this)
+            .setTitle("Teste: Abrir local")
+            .setView(sv)
+            .setNeutralButton("Copiar") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("teste", txt))
+                Toast.makeText(this, "Copiado.", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Fechar", null)
+            .show()
     }
 
     private var pendingDelFile: File? = null
