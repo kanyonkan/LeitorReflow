@@ -5501,17 +5501,32 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
             Toast.makeText(this, "Local: $path", Toast.LENGTH_LONG).show()
             return
         }
-        val uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
-        val tries = listOf(
-            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/directory"),
-            Intent(Intent.ACTION_VIEW).setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
-        )
-        for (it in tries) {
-            try {
-                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                startActivity(it)
-                return
-            } catch (_: Throwable) {}
+        val docUri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+        fun go(i: Intent): Boolean = try {
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+            true
+        } catch (_: Throwable) { false }
+        // 1) gerenciadores que aceitam o endereço do documento (pasta)
+        for (t in listOf("vnd.android.document/directory", "resource/folder", "application/x-directory")) {
+            if (go(Intent(Intent.ACTION_VIEW).setDataAndType(docUri, t))) return
+        }
+        // 2) gerenciadores (Xiaomi/MIUI e outros) que aceitam o caminho da pasta
+        try { android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder().build()) } catch (_: Throwable) {}
+        val dirUri = Uri.fromFile(dir)
+        for (t in listOf("resource/folder", "vnd.android.document/directory", "application/x-directory", "*/*")) {
+            if (go(Intent(Intent.ACTION_VIEW).setDataAndType(dirUri, t))) return
+        }
+        for (pkg in listOf("com.mi.android.globalFileexplorer", "com.android.fileexplorer", "com.google.android.apps.nbu.files", "com.sec.android.app.myfiles")) {
+            val i = Intent(Intent.ACTION_VIEW).setDataAndType(dirUri, "resource/folder").setPackage(pkg)
+            if (go(i)) return
+        }
+        // 3) seletor de arquivos do sistema, já na pasta do arquivo
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, docUri)
+        if (go(pick)) {
+            Toast.makeText(this, "Pasta: ${dir.path}", Toast.LENGTH_LONG).show()
+            return
         }
         // nenhum gerenciador aceitou: copia o caminho
         try {
