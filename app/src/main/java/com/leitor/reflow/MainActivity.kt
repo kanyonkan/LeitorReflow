@@ -2315,6 +2315,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
         AlertDialog.Builder(this)
             .setTitle("Neste arquivo:")
             .setView(box)
+            .setNeutralButton("Abrir local") { _, _ -> openFileLocation(null) }
             .setPositiveButton("Fechar", null)
             .show()
     }
@@ -5450,6 +5451,7 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
                     .setTitle("Informações da foto")
                     .setMessage(sb.toString())
                     .setNeutralButton("Deletar arquivo") { _, _ -> confirmDeleteImage(f, copy, name) }
+                    .setNegativeButton("Abrir local") { _, _ -> openFileLocation(if (copy) null else f) }
                     .setPositiveButton("Fechar", null)
                     .show()
             }
@@ -5472,6 +5474,51 @@ Toque longo na figura (na página ou na janela de ampliação): "Salvar imagem c
         val cb = deleteDone
         deleteDone = null
         cb?.invoke(r.resultCode == RESULT_OK)
+    }
+
+    /** Abre o gerenciador de arquivos na pasta do arquivo aberto. [file] = arquivo conhecido; null = usa o endereço do documento atual. */
+    private fun openFileLocation(file: File?) {
+        val f: File? = file ?: currentUri?.let { u ->
+            try { ImageFiles.realFile(this, u) } catch (_: Throwable) { null }
+        }
+        val dir = f?.parentFile
+        if (f == null || dir == null || dir.path.startsWith(cacheDir.path) || dir.path.startsWith(filesDir.path)) {
+            Toast.makeText(this, "O aplicativo de origem não informou o local deste arquivo. Abra-o pelo botão Abrir.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val path = dir.path
+        val docId = when {
+            path.startsWith("/storage/emulated/0") -> "primary:" + path.removePrefix("/storage/emulated/0").trimStart('/')
+            path.startsWith("/sdcard") -> "primary:" + path.removePrefix("/sdcard").trimStart('/')
+            path.startsWith("/storage/") -> {
+                val rest = path.removePrefix("/storage/")
+                val i = rest.indexOf('/')
+                if (i < 0) "$rest:" else rest.substring(0, i) + ":" + rest.substring(i + 1)
+            }
+            else -> null
+        }
+        if (docId == null) {
+            Toast.makeText(this, "Local: $path", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+        val tries = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/directory"),
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+        )
+        for (it in tries) {
+            try {
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(it)
+                return
+            } catch (_: Throwable) {}
+        }
+        // nenhum gerenciador aceitou: copia o caminho
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("caminho", f.path))
+        } catch (_: Throwable) {}
+        Toast.makeText(this, "Não foi possível abrir o gerenciador de arquivos. Caminho copiado: ${f.path}", Toast.LENGTH_LONG).show()
     }
 
     private var pendingDelFile: File? = null
