@@ -197,5 +197,12 @@
                 <data android:mimeType="binary/octet-stream" />
             </intent-filter>
         </activity>
+
+        <!-- botão Compartilhar: entrega o arquivo aos outros aplicativos -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="com.leitor.reflow.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
