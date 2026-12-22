@@ -20,11 +20,11 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
- * Fotos soltas (JPG/JPEG, PNG, GIF, WebP, AVIF, SVG e HEIC/HEIF): lista as fotos da pasta, mede, decodifica já reduzida
+ * Fotos soltas (JPG/JPEG, PNG, GIF, WebP, AVIF, SVG, HEIC/HEIF/HIF e ICO): lista as fotos da pasta, mede, decodifica já reduzida
  * e recorta partes em resolução total (zoom alto). A orientação gravada na foto (EXIF) é respeitada.
  */
 object ImageFiles {
-    val exts = listOf("jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "heic", "heif")
+    val exts = listOf("jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "heic", "heif", "hif", "ico")
 
     fun isImageName(n: String): Boolean {
         val l = n.lowercase()
@@ -165,7 +165,7 @@ object ImageFiles {
 
     private fun orientation(f: File): Int = try {
         // HEIC/HEIF: o Android já entrega a foto na posição certa; girar de novo a deixaria deitada
-        if (f.name.lowercase().let { it.endsWith(".heic") || it.endsWith(".heif") }) 0
+        if (f.name.lowercase().let { it.endsWith(".heic") || it.endsWith(".heif") || it.endsWith(".hif") }) 0
         else when (android.media.ExifInterface(f.path).getAttributeInt(
             android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL
         )) {

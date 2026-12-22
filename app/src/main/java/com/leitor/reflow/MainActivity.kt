@@ -406,7 +406,7 @@ class MainActivity : AppCompatActivity() {
         const val VERTICAL_FLING_SECONDS = 0.8f
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
         val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão grande acima duas vezes.
-Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, TXT, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG, HEIC, HEIF
+Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, TXT, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG, HEIC, HEIF, HIF, ICO
 
 Este programa também cria e edita arquivos TXT.
 Pode fazê-lo diretamente tocando no botão pequeno "TXT" acima (dentro do botão grande), ou pelos botões da interface de arquivos TXT (quando abre um arquivo TXT).
@@ -2023,7 +2023,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private fun launchPicker() {
         pickWithManager(
             arrayOf(
-                "application/pdf", "application/epub+zip", "application/msword", "text/plain", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml", "image/heic", "image/heif",
+                "application/pdf", "application/epub+zip", "application/msword", "text/plain", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml", "image/heic", "image/heif", "image/x-icon", "image/vnd.microsoft.icon",
                 "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/vnd.oasis.opendocument.text",
@@ -3523,14 +3523,14 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         docIsTxt = !docIsComic && !docIsEpub && !docIsDoc && !docIsOdt && !docIsDocx &&
             (mime == "text/plain" || lowName.endsWith(".txt"))
         if (docIsTxt) { docIsDoc = true; docIsDocx = true } // mesmo painel e comportamento do DOC
-        val imgExtRe = Regex("(?i)\\.(jpg|jpeg|png|gif|webp|avif|svg|heic|heif)$")
+        val imgExtRe = Regex("(?i)\\.(jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$")
         docIsImage = !docIsComic && !docIsEpub && !docIsDocx && !docIsDoc && !docIsOdt &&
             (imgExtRe.containsMatchIn(name ?: uri.lastPathSegment ?: "") ||
                 (mime != null && mime.startsWith("image/") && mime != "image/*"))
         if (docIsImage) docIsComic = true // reaproveita o visualizador e os gestos dos quadrinhos
         val rawName = name ?: uri.lastPathSegment ?: ""
-        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
-        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif)$"), "")
+        currentExt = Regex("(?i)\\.(pdf|epub|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
+        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$"), "")
         currentFullName = if (rawName.isBlank()) "" else if (currentExt.isNotEmpty()) rawName else rawName + "." + when {
             docIsImage -> "jpg"
             docIsComic -> "cbz"
