@@ -142,6 +142,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="image/heif" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="image/x-icon" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="image/vnd.microsoft.icon" />
+            </intent-filter>
             <!-- por extensão do nome: o gerenciador de arquivos nem sempre informa um tipo (MIME) conhecido (ex.: CB7, CBR) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
