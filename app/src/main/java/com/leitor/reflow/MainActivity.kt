@@ -1212,7 +1212,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
 
     /**
      * Troca horizontal com página mais alta que a tela: o gesto só conta como troca de página se for
-     * claramente horizontal (menos de uns 27 graus de inclinação). Caso contrário ele apenas rola a
+     * mais horizontal do que vertical (até 45 graus de inclinação). Caso contrário ele apenas rola a
      * página para cima/baixo até soltar o dedo. A faixa inferior (várias páginas) não muda.
      */
     private fun lockVerticalIfNeeded(ev: MotionEvent) {
@@ -1221,7 +1221,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         if (maxOf(dx, dy) <= slop) return // ainda não dá para saber a direção
         axisDecided = true
-        if (!isBook || dx > 2f * dy || !dragTopZone || selDragging) return
+        if (!isBook || dx >= dy || !dragTopZone || selDragging) return
         if (list.layoutManager == null || (list.adapter?.itemCount ?: 0) == 0) return
         val page = lm().findViewByPosition(currentPage()) as? ScrollView ?: return
         if (!page.canScrollVertically(1) && !page.canScrollVertically(-1)) return // cabe na tela: como antes
