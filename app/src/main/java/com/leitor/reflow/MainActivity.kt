@@ -96,7 +96,7 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
      * Sem zoom lateral não há o que rolar aqui: deixa o arrasto para os lados com a lista
      * (troca de página no formato horizontal). O HorizontalScrollView puro interceptaria o gesto.
      */
-    /** No formato vertical, o movimento só vira rolagem lateral se for claramente horizontal. */
+    /** O movimento só vira rolagem lateral se for claramente horizontal. */
     var verticalBias = false
     private var downX = 0f
     private var downY = 0f
@@ -731,6 +731,8 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private var overAcc = 0f
     private var overLastX = 0f
     private var overInvalid = false
+    private var axisDecided = false // este gesto já foi classificado (vertical ou horizontal)
+    private var verticalLock = false // gesto vertical numa página alta (troca horizontal): não troca de página
     // posição horizontal (centralização) do modo Original, guardada ao ir para o Refluxo
     private var origScrollX = 0
 
@@ -1097,6 +1099,12 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             }
         }
         if (ev.pointerCount > 1) overInvalid = true
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            axisDecided = false
+            releaseVerticalLock()
+        } else if (ev.actionMasked == MotionEvent.ACTION_MOVE && !axisDecided) {
+            lockVerticalIfNeeded(ev)
+        }
         if (docIsImage) {
             // foto: tocar e segurar abre as informações do arquivo
             when (ev.actionMasked) {
@@ -1168,6 +1176,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             }
         }
         val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) releaseVerticalLock()
         if (ev.actionMasked == MotionEvent.ACTION_UP && selGesture && !overOverlay(ev) &&
             ev.eventTime - ev.downTime < 400 &&
             abs(ev.x - selDownX) < dp(12) && abs(ev.y - selDownY) < dp(12)
@@ -1199,6 +1208,32 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             hScroll.post { hScroll.scrollTo(x, 0) }
         }
         return handled
+    }
+
+    /**
+     * Troca horizontal com página mais alta que a tela: o gesto só conta como troca de página se for
+     * claramente horizontal (menos de uns 27 graus de inclinação). Caso contrário ele apenas rola a
+     * página para cima/baixo até soltar o dedo. A faixa inferior (várias páginas) não muda.
+     */
+    private fun lockVerticalIfNeeded(ev: MotionEvent) {
+        val dx = abs(ev.x - selDownX)
+        val dy = abs(ev.y - selDownY)
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        if (maxOf(dx, dy) <= slop) return // ainda não dá para saber a direção
+        axisDecided = true
+        if (!isBook || dx > 2f * dy || !dragTopZone || selDragging) return
+        if (list.layoutManager == null || (list.adapter?.itemCount ?: 0) == 0) return
+        val page = lm().findViewByPosition(currentPage()) as? ScrollView ?: return
+        if (!page.canScrollVertically(1) && !page.canScrollVertically(-1)) return // cabe na tela: como antes
+        verticalLock = true
+        stripTracking = false
+        (list.layoutManager as? PagerLayoutManager)?.userScrollEnabled = false
+    }
+
+    private fun releaseVerticalLock() {
+        if (!verticalLock) return
+        verticalLock = false
+        lockPaging()
     }
 
     // ------------------------------------------------------------------ faixa contínua (Original + horizontal + zoom)
@@ -2769,7 +2804,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         val orientation = if (isBook) LinearLayoutManager.HORIZONTAL else LinearLayoutManager.VERTICAL
         list.layoutManager = PagerLayoutManager(this, orientation)
         applySwipeLock()
-        (hScroll as? FixedWidthScroll)?.verticalBias = !isBook
+        (hScroll as? FixedWidthScroll)?.verticalBias = true
         // desliga o snap antes de refazer: se ele já estava ligado a esta lista, um simples
         // "anexar de novo" não reinstala o ouvinte de fling e o deslize passaria a correr solto
         snapHelper.attachToRecyclerView(null)
