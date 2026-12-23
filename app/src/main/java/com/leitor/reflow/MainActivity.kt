@@ -2188,13 +2188,13 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         return out
     }
 
-    /** O último aberto vai para o topo; passando de 10, o mais antigo sai. */
+    /** O último aberto vai para o topo; passando de 20, o mais antigo sai. */
     private fun addRecent(uri: Uri, fullName: String) {
         try {
             val list = recentList().filter { it.first != uri.toString() }.toMutableList()
             list.add(0, Pair(uri.toString(), fullName))
             val arr = org.json.JSONArray()
-            for (p in list.take(10)) arr.put(org.json.JSONObject().put("u", p.first).put("n", p.second))
+            for (p in list.take(20)) arr.put(org.json.JSONObject().put("u", p.first).put("n", p.second))
             getSharedPreferences("leitor", MODE_PRIVATE).edit().putString("recentDocs", arr.toString()).apply()
         } catch (_: Exception) {
         }
@@ -2224,7 +2224,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             setPadding(0, 0, 0, dp(10))
         })
         box.addView(TextView(this).apply {
-            text = "Últimos 10 documentos abertos:"
+            text = "Últimos 20 documentos abertos:"
             textSize = 12f
             alpha = 0.7f
             setTextColor(fg)
