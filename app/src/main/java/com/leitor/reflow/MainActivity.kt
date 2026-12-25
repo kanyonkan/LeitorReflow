@@ -82,11 +82,44 @@ import kotlin.math.abs
  * texto do refluxo quebra na largura da tela.
  */
 /**
+ * Página do formato horizontal. No deslize rápido vertical, [screenFling] pode pedir que a página
+ * ande exatamente uma tela (contada de onde o dedo encostou) em vez de correr solta.
+ */
+open class PageScrollView(context: Context) : ScrollView(context) {
+    var screenFling: (() -> Boolean)? = null
+    private var startY = 0
+    private var glide: android.animation.ObjectAnimator? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            glide?.cancel() // tocar na tela interrompe o movimento
+            startY = scrollY
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun fling(velocityY: Int) {
+        if (velocityY == 0 || screenFling?.invoke() != true) {
+            super.fling(velocityY)
+            return
+        }
+        val max = ((getChildAt(0)?.height ?: 0) - (height - paddingTop - paddingBottom)).coerceAtLeast(0)
+        val to = (startY + if (velocityY > 0) height else -height).coerceIn(0, max)
+        glide?.cancel()
+        glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, to).apply {
+            duration = 220L
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+            start()
+        }
+    }
+}
+
+/**
  * Página do Refluxo (formato horizontal): o texto selecionável pede foco ao receber o conteúdo e o
  * ScrollView rolava sozinho até ele, deixando a página na primeira entrada sem as linhas do topo.
  * Aqui a rolagem só acontece pelo dedo.
  */
-class NoAutoScrollView(context: Context) : ScrollView(context) {
+class NoAutoScrollView(context: Context) : PageScrollView(context) {
     override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int = 0
 }
 
@@ -98,6 +131,35 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
      */
     /** O movimento só vira rolagem lateral se for claramente horizontal. */
     var verticalBias = false
+
+    /** No deslize rápido lateral, pode pedir que a página ande exatamente uma largura de tela. */
+    var screenFling: (() -> Boolean)? = null
+    private var startX = 0
+    private var glide: android.animation.ObjectAnimator? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            glide?.cancel()
+            startX = scrollX
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun fling(velocityX: Int) {
+        if (velocityX == 0 || screenFling?.invoke() != true) {
+            glide?.cancel()
+            super.fling(velocityX)
+            return
+        }
+        val max = ((getChildAt(0)?.width ?: 0) - (width - paddingLeft - paddingRight)).coerceAtLeast(0)
+        val to = (startX + if (velocityX > 0) width else -width).coerceIn(0, max)
+        glide?.cancel()
+        glide = android.animation.ObjectAnimator.ofInt(this, "scrollX", scrollX, to).apply {
+            duration = 220L
+            interpolator = android.view.animation.DecelerateInterpolator(1.5f)
+            start()
+        }
+    }
     private var downX = 0f
     private var downY = 0f
 
@@ -619,15 +681,29 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     @Volatile private var lastDownAt = 0L
     private var turnBase = -1 // página dominante na tela quando o gesto começou
 
-    /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/13), o deslize corre várias páginas; senão troca uma só. */
-    private val dragTopZone: Boolean
+    /** Faixa inferior: do topo do botão de página (se aparecer) até a base da tela, no mínimo 1/13 da altura. */
+    private val inBottomZone: Boolean
         get() {
-            // faixa inferior: do topo do botão de página (se aparecer) até a base da tela, no mínimo 1/13 da altura
             val h = root.height
             val btn = if (indBox.visibility == View.VISIBLE && indBox.height > 0 && barVisible) h - (indBox.top + pageIndicator.top) else 0
             val top = h - maxOf(h / 13, btn)
+            return downY >= top || lastTouchY >= top
+        }
+
+    /** Faixa da lateral direita nos dois formatos (1/10 da largura, no mínimo 36 dp). */
+    private val inSideStrip: Boolean
+        get() {
+            val w = root.width
+            if (w <= 0) return false
+            val left = w - maxOf(w / 10, dp(36))
+            return downX >= left && lastTouchX >= left
+        }
+
+    /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/13), o deslize corre várias páginas; senão troca uma só. */
+    private val dragTopZone: Boolean
+        get() {
             if (inRightStrip) return false // faixa da direita (só no formato vertical): também corre várias páginas
-            return downY < top && lastTouchY < top
+            return !inBottomZone
         }
 
     /** Faixa da lateral direita (1/10 da largura, no mínimo 36 dp): no formato vertical o deslize corre várias páginas, como na zona inferior. */
@@ -1521,7 +1597,11 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 }
             }
         })
-        hScroll = FixedWidthScroll(this).apply { isHorizontalScrollBarEnabled = false }
+        hScroll = FixedWidthScroll(this).apply {
+            isHorizontalScrollBarEnabled = false
+            // troca vertical com zoom: o deslize lateral anda uma tela; na faixa inferior corre até o limite
+            screenFling = { !isBook && !reflowMode && zoom > 1f && !inBottomZone }
+        }
         hScroll.addView(list, FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(
             hScroll,
@@ -2051,7 +2131,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         styleOpenBtn()
         openBtn.requestLayout()
         themeBtn.text = if (night) "☀ Dia" else "☾ Noite"
-        layoutBtn.text = if (isBook) "Páginas: Vertical" else "Páginas: Horizontal" // mostra para onde o toque leva
+        layoutBtn.text = if (isBook) "Trocar pág: Vertical" else "Trocar pág: Horizontal" // mostra para onde o toque leva
         imgSwitchBtn.text = if (isBook) "Troca: Vertical" else "Troca: Horizontal"
     }
 
@@ -7188,6 +7268,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             if (book) {
                 // uma página por tela; se o texto for maior que a tela, rola na vertical dentro dela
                 val sv = NoAutoScrollView(parent.context).apply {
+                    screenFling = { !inSideStrip && !inBottomZone } // uma tela; na faixa lateral corre até o fim
                     isVerticalScrollBarEnabled = false
                     layoutParams = RecyclerView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -7373,7 +7454,8 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 // uma página por tela; com zoom, rola na vertical dentro dela
                 val wrapper = FrameLayout(parent.context)
                 wrapper.addView(img, FrameLayout.LayoutParams(dp(100), dp(100)))
-                val sv = ScrollView(parent.context).apply {
+                val sv = PageScrollView(parent.context).apply {
+                    screenFling = { !inSideStrip && !inBottomZone } // uma tela; na faixa lateral corre até o fim
                     isFillViewport = true
                     isVerticalScrollBarEnabled = false
                     layoutParams = RecyclerView.LayoutParams(
