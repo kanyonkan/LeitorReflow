@@ -1409,7 +1409,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                     val dx = ev.x - stripDownX
                     val dy = ev.y - stripDownY
                     val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-                    if (abs(dx) > slop && abs(dx) > 2f * abs(dy)) {
+                    // na faixa inferior o polegar faz um arco: basta ser mais horizontal do que vertical
+                    val bias = if (inBottomZone) 1f else 2f
+                    if (abs(dx) > slop && abs(dx) > bias * abs(dy)) {
                         val s0 = currentStrip() ?: return 0
                         stripS = s0
                         stripBase = s0 // onde estava ao começar o arrasto: o passo de uma tela conta a partir daqui
@@ -1488,7 +1490,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private fun flingStrip(v: Float) {
         // área grande: qualquer deslize com inércia move a página; faixa estreita: várias páginas, como antes
         val largeArea = dragTopZone && stripStartPage >= 0 && !selGesture
-        if (abs(v) < (if (largeArea) 50f * resources.displayMetrics.density else 300f)) {
+        if (abs(v) < 50f * resources.displayMetrics.density) {
             snapStrip()
             return
         }
@@ -2996,7 +2998,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                     return true
                 }
                 // movimento curto não troca de página: o deslize rápido só vale se o dedo andou o bastante
-                if (!(isBook && !reflowMode && zoom > 1f) && abs(dragAcc) < swipeNeeded()) {
+                // troca horizontal, faixa inferior: basta um movimento pequeno (tão sensível quanto a faixa lateral)
+                val minDrag = if (isBook && inBottomZone) dp(16).toFloat() else swipeNeeded()
+                if (!(isBook && !reflowMode && zoom > 1f) && abs(dragAcc) < minDrag) {
                     list.stopScroll()
                     if (isBook) returnToOrigin()
                     return true
