@@ -82,11 +82,12 @@ import kotlin.math.abs
  * texto do refluxo quebra na largura da tela.
  */
 /**
- * Página do formato horizontal. No deslize rápido vertical, [screenFling] pode pedir que a página
- * ande exatamente uma tela (contada de onde o dedo encostou) em vez de correr solta.
+ * Página do formato horizontal. No deslize vertical com inércia, [flingPlan] decide até onde a
+ * página corre sozinha (um pouco, uma tela ou até o limite).
  */
 open class PageScrollView(context: Context) : ScrollView(context) {
-    var screenFling: (() -> Boolean)? = null
+    /** (velocidade, posição atual, posição ao encostar, máximo) → (destino, duração); null = inércia normal. */
+    var flingPlan: ((Int, Int, Int, Int) -> Pair<Int, Long>?)? = null
     private var startY = 0
     private var glide: android.animation.ObjectAnimator? = null
 
@@ -99,15 +100,15 @@ open class PageScrollView(context: Context) : ScrollView(context) {
     }
 
     override fun fling(velocityY: Int) {
-        if (velocityY == 0 || screenFling?.invoke() != true) {
+        val max = ((getChildAt(0)?.height ?: 0) - (height - paddingTop - paddingBottom)).coerceAtLeast(0)
+        val plan = if (velocityY == 0) null else flingPlan?.invoke(velocityY, scrollY, startY, max)
+        if (plan == null) {
             super.fling(velocityY)
             return
         }
-        val max = ((getChildAt(0)?.height ?: 0) - (height - paddingTop - paddingBottom)).coerceAtLeast(0)
-        val to = (startY + if (velocityY > 0) height else -height).coerceIn(0, max)
         glide?.cancel()
-        glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, to).apply {
-            duration = 220L
+        glide = android.animation.ObjectAnimator.ofInt(this, "scrollY", scrollY, plan.first).apply {
+            duration = plan.second
             interpolator = android.view.animation.DecelerateInterpolator(1.5f)
             start()
         }
@@ -132,8 +133,8 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     /** O movimento só vira rolagem lateral se for claramente horizontal. */
     var verticalBias = false
 
-    /** No deslize rápido lateral, pode pedir que a página ande exatamente uma largura de tela. */
-    var screenFling: (() -> Boolean)? = null
+    /** (velocidade, posição atual, posição ao encostar, máximo) → (destino, duração); null = inércia normal. */
+    var flingPlan: ((Int, Int, Int, Int) -> Pair<Int, Long>?)? = null
     private var startX = 0
     private var glide: android.animation.ObjectAnimator? = null
 
@@ -146,16 +147,15 @@ class FixedWidthScroll(context: Context) : HorizontalScrollView(context) {
     }
 
     override fun fling(velocityX: Int) {
-        if (velocityX == 0 || screenFling?.invoke() != true) {
-            glide?.cancel()
+        glide?.cancel()
+        val max = ((getChildAt(0)?.width ?: 0) - (width - paddingLeft - paddingRight)).coerceAtLeast(0)
+        val plan = if (velocityX == 0) null else flingPlan?.invoke(velocityX, scrollX, startX, max)
+        if (plan == null) {
             super.fling(velocityX)
             return
         }
-        val max = ((getChildAt(0)?.width ?: 0) - (width - paddingLeft - paddingRight)).coerceAtLeast(0)
-        val to = (startX + if (velocityX > 0) width else -width).coerceIn(0, max)
-        glide?.cancel()
-        glide = android.animation.ObjectAnimator.ofInt(this, "scrollX", scrollX, to).apply {
-            duration = 220L
+        glide = android.animation.ObjectAnimator.ofInt(this, "scrollX", scrollX, plan.first).apply {
+            duration = plan.second
             interpolator = android.view.animation.DecelerateInterpolator(1.5f)
             start()
         }
@@ -466,6 +466,8 @@ class MainActivity : AppCompatActivity() {
         const val FLING_SECONDS = 0.3f
         // vertical: o deslize corre (velocidade em px/s x este tempo) px e desacelera; maior = corre mais longe
         const val VERTICAL_FLING_SECONDS = 0.8f
+        const val SWIPE_FAST_DP = 900f // velocidade a partir da qual o deslize é "rápido"
+        const val SWIPE_LONG_FRACTION = 0.25f // fração da tela a partir da qual o deslize é "longo"
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
         val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão grande acima duas vezes.
 Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, TXT, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG, HEIC, HEIF, HIF, ICO
@@ -699,6 +701,48 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             return downX >= left && lastTouchX >= left
         }
 
+    /**
+     * Deslize forte: rápido (900 dp/s ou mais) E longo (o dedo andou pelo menos 25% da tela naquele
+     * sentido). Só ele faz a página andar uma tela inteira; os demais a fazem correr só um pouco.
+     */
+    private fun strongSwipe(velocity: Float, vertical: Boolean): Boolean {
+        val dist = if (vertical) lastTouchY - downY else lastTouchX - downX
+        val screen = if (vertical) list.height else root.width
+        return abs(velocity) >= SWIPE_FAST_DP * resources.displayMetrics.density &&
+            abs(dist) >= screen * SWIPE_LONG_FRACTION
+    }
+
+    /** Quanto a página corre sozinha num deslize fraco: proporcional à velocidade, no máximo 30% da tela. */
+    private fun gentleStep(velocity: Float, screen: Int): Int {
+        val d = minOf(abs(velocity) * 0.15f, screen * 0.3f).toInt()
+        return if (velocity > 0) d else -d
+    }
+
+    /** Destino de um deslize dentro da página. Faixa estreita: vai ao limite. Área grande: uma tela ou só um pouco. */
+    private fun planFling(
+        v: Int, cur: Int, start: Int, max: Int, screen: Int, vertical: Boolean, toLimit: Boolean
+    ): Pair<Int, Long> = when {
+        toLimit -> Pair(if (v > 0) max else 0, 320L)
+        strongSwipe(v.toFloat(), vertical) -> Pair((start + if (v > 0) screen else -screen).coerceIn(0, max), 260L)
+        else -> Pair((cur + gentleStep(v.toFloat(), screen)).coerceIn(0, max), 600L)
+    }
+
+    /** Formato vertical: quanto falta para o limite da página no sentido do deslize (0 = já está nele). */
+    private fun roomToLimit(dir: Int, pos: Int): Int {
+        val v = lm().findViewByPosition(pos) ?: return 0
+        val d = if (dir > 0) v.bottom - list.height else v.top - pageTopY()
+        return if ((dir > 0 && d <= dp(6)) || (dir < 0 && d >= -dp(6))) 0 else d
+    }
+
+    private fun gentleScroll(velocity: Float, room: Int) {
+        val step = gentleStep(velocity, list.height)
+        if (step == 0) return
+        snapAfterFling = false
+        alignTarget = -1
+        list.smoothScrollBy(0, if (room > 0) minOf(step, room) else maxOf(step, room),
+            android.view.animation.DecelerateInterpolator(1.5f), 600)
+    }
+
     /** Zona do gesto: se o dedo encostou OU está na faixa inferior (último 1/13), o deslize corre várias páginas; senão troca uma só. */
     private val dragTopZone: Boolean
         get() {
@@ -734,9 +778,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             list.layoutManager != null && (list.adapter?.itemCount ?: 0) > 0 && turnBase >= 0
 
     /** Vai para a página seguinte (+1) ou anterior (-1) à página em que o arrasto começou, alinhada. */
-    private fun swipeTurn(dir: Int) {
+    private fun swipeTurn(dir: Int, velocity: Float = 0f) {
         try {
-            swipeTurnImpl(dir)
+            swipeTurnImpl(dir, velocity)
         } catch (e: Throwable) {
             try { snapToNearestPage() } catch (_: Throwable) {}
         }
@@ -774,12 +818,20 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         return true
     }
 
-    private fun swipeTurnImpl(dir: Int) {
+    private fun swipeTurnImpl(dir: Int, velocity: Float) {
         val count = list.adapter?.itemCount ?: 0
         if (count <= 0) return
         val t = (turnBase + dir).coerceIn(0, count - 1)
         list.stopScroll()
-        if (!isBook && scrollToPageLimit(dir, turnBase)) return
+        // página mais alta que a tela e ainda não no limite: deslize forte anda uma tela, fraco só um pouco
+        if (!isBook) {
+            val room = roomToLimit(dir, turnBase)
+            if (room != 0) {
+                if (strongSwipe(velocity, vertical = true)) scrollToPageLimit(dir, turnBase, true)
+                else gentleScroll(velocity, room)
+                return
+            }
+        }
         if (t == turnBase) {
             snapToNearestPage()
             return
@@ -1434,7 +1486,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     }
 
     private fun flingStrip(v: Float) {
-        if (abs(v) < 300f) {
+        // área grande: qualquer deslize com inércia move a página; faixa estreita: várias páginas, como antes
+        val largeArea = dragTopZone && stripStartPage >= 0 && !selGesture
+        if (abs(v) < (if (largeArea) 50f * resources.displayMetrics.density else 300f)) {
             snapStrip()
             return
         }
@@ -1453,6 +1507,14 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             val base = stripBase.coerceIn(0f, maxS)
             val atLimit = if (fwd) base >= limit - tolS else base <= limit + tolS
             val remain = if (fwd) limit - base else base - limit
+            if (l > w + 1f && !atLimit && !strongSwipe(v, vertical = false)) {
+                // deslize fraco: corre só um pouco, sem passar da borda da página
+                val lo = (p0 * l).coerceIn(0f, maxS)
+                val hi = ((p0 + 1) * l - w).coerceIn(lo, maxS)
+                val soft = (stripS + gentleStep(v, hScroll.width)).coerceIn(lo, hi)
+                runStripAnim(stripS, soft, 600L, android.view.animation.DecelerateInterpolator(1.5f)) { snapStrip() }
+                return
+            }
             val to = if (l > w + 1f && !atLimit) {
                 if (remain > w) (if (fwd) base + w else base - w).coerceIn(0f, maxS)
                 else limit.coerceIn(0f, maxS)
@@ -1600,7 +1662,10 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         hScroll = FixedWidthScroll(this).apply {
             isHorizontalScrollBarEnabled = false
             // troca vertical com zoom: o deslize lateral anda uma tela; na faixa inferior corre até o limite
-            screenFling = { !isBook && !reflowMode && zoom > 1f && !inBottomZone }
+            flingPlan = { v, cur, start, max ->
+                if (isBook || reflowMode || zoom <= 1f) null
+                else planFling(v, cur, start, max, width, vertical = false, toLimit = inBottomZone)
+            }
         }
         hScroll.addView(list, FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(
@@ -2905,7 +2970,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                     val fvz = lm().findViewByPosition(fz)
                     val curZ = (if (fvz != null && fvz.bottom < list.height * 0.25f) fz + 1 else fz).coerceIn(0, (nZ - 1).coerceAtLeast(0))
                     // primeiro leva a página ao limite; só o deslize seguinte troca de página (entrando pelo topo)
-                    if (!scrollToPageLimit(dirZ, curZ, true)) comicStepVertical(dirZ, nZ, 0f)
+                    val roomZ = roomToLimit(dirZ, curZ)
+                    if (roomZ != 0 && !strongSwipe(velocityY.toFloat(), vertical = true)) gentleScroll(velocityY.toFloat(), roomZ)
+                    else if (!scrollToPageLimit(dirZ, curZ, true)) comicStepVertical(dirZ, nZ, 0f)
                     return true
                 }
                 if (lockOn()) {
@@ -2925,7 +2992,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 if (oneTurnRule()) {
                     // 12/13 superiores: o deslize rápido troca só uma página
                     val v1 = if (isBook) velocityX else velocityY
-                    swipeTurn(if (v1 > 0) 1 else -1) // velocidade positiva = rumo à página seguinte
+                    swipeTurn(if (v1 > 0) 1 else -1, v1.toFloat()) // velocidade positiva = rumo à página seguinte
                     return true
                 }
                 // movimento curto não troca de página: o deslize rápido só vale se o dedo andou o bastante
@@ -7268,7 +7335,10 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             if (book) {
                 // uma página por tela; se o texto for maior que a tela, rola na vertical dentro dela
                 val sv = NoAutoScrollView(parent.context).apply {
-                    screenFling = { !inSideStrip && !inBottomZone } // uma tela; na faixa lateral corre até o fim
+                    flingPlan = { v, cur, start, max ->
+                        if (inBottomZone && !inSideStrip) null
+                        else planFling(v, cur, start, max, height, vertical = true, toLimit = inSideStrip)
+                    }
                     isVerticalScrollBarEnabled = false
                     layoutParams = RecyclerView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -7455,7 +7525,10 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 val wrapper = FrameLayout(parent.context)
                 wrapper.addView(img, FrameLayout.LayoutParams(dp(100), dp(100)))
                 val sv = PageScrollView(parent.context).apply {
-                    screenFling = { !inSideStrip && !inBottomZone } // uma tela; na faixa lateral corre até o fim
+                    flingPlan = { v, cur, start, max ->
+                        if (inBottomZone && !inSideStrip) null
+                        else planFling(v, cur, start, max, height, vertical = true, toLimit = inSideStrip)
+                    }
                     isFillViewport = true
                     isVerticalScrollBarEnabled = false
                     layoutParams = RecyclerView.LayoutParams(
