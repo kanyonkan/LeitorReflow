@@ -86,6 +86,36 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/rtf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="text/rtf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/msword" />
             </intent-filter>
             <intent-filter>
@@ -184,6 +214,21 @@
                 <data android:pathPattern=".*\\.[mM][oO][bB][iI]" />
                 <data android:pathPattern=".*\\..*\\.[mM][oO][bB][iI]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[mM][oO][bB][iI]" />
+                <data android:pathPattern=".*\\.[aA][zZ][wW]" />
+                <data android:pathPattern=".*\\..*\\.[aA][zZ][wW]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[aA][zZ][wW]" />
+                <data android:pathPattern=".*\\.[aA][zZ][wW]3" />
+                <data android:pathPattern=".*\\..*\\.[aA][zZ][wW]3" />
+                <data android:pathPattern=".*\\..*\\..*\\.[aA][zZ][wW]3" />
+                <data android:pathPattern=".*\\.[rR][tT][fF]" />
+                <data android:pathPattern=".*\\..*\\.[rR][tT][fF]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[rR][tT][fF]" />
+                <data android:pathPattern=".*\\.[pP][pP][tT]" />
+                <data android:pathPattern=".*\\..*\\.[pP][pP][tT]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[pP][pP][tT]" />
+                <data android:pathPattern=".*\\.[pP][pP][tT][xX]" />
+                <data android:pathPattern=".*\\..*\\.[pP][pP][tT][xX]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[pP][pP][tT][xX]" />
                 <data android:pathPattern=".*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[dD][oO][cC][xX]" />
