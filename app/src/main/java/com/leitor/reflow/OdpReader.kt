@@ -26,7 +26,7 @@ internal class OdpReader(private val zip: ZipFile) {
             "style:style" -> styles[e.attr("style:family") + "/" + e.attr("style:name")] = e
             "style:default-style" -> styles[e.attr("style:family") + "/"] = e
             "text:list-style", "style:page-layout" -> named[e.attr("style:name")] = e
-            "draw:gradient", "draw:fill-image" -> named[e.attr("draw:name")] = e
+            "draw:gradient", "draw:fill-image", "draw:stroke-dash" -> named[e.attr("draw:name")] = e
         }
     }
 
@@ -70,6 +70,91 @@ internal class OdpReader(private val zip: ZipFile) {
             Fill(a, b)
         }
         else -> null
+    }
+
+    /** Tamanho "natural" da figura em pontos (pela resolução gravada nela; sem isso, 96 pontos por polegada). */
+    private fun naturalSize(b: ByteArray): Pair<Float, Float>? {
+        fun at(i: Int) = if (i >= 0 && i < b.size) b[i].toInt() and 255 else 0
+        fun be16(i: Int) = (at(i) shl 8) or at(i + 1)
+        fun be32(i: Int) = (be16(i) shl 16) or be16(i + 2)
+        var w = 0
+        var h = 0
+        var dx = 96f
+        var dy = 96f
+        if (at(0) == 0x89 && at(1) == 0x50) { // PNG
+            var p = 8
+            while (p + 12 <= b.size) {
+                val len = be32(p)
+                if (len < 0 || len > b.size) break
+                val type = String(b, p + 4, 4, Charsets.ISO_8859_1)
+                if (type == "IHDR") { w = be32(p + 8); h = be32(p + 12) }
+                if (type == "pHYs" && at(p + 16) == 1) { dx = be32(p + 8) * 0.0254f; dy = be32(p + 12) * 0.0254f }
+                if (type == "IDAT") break
+                p += 12 + len
+            }
+        } else if (at(0) == 0xFF && at(1) == 0xD8) { // JPEG
+            var p = 2
+            while (p + 9 <= b.size && at(p) == 0xFF) {
+                val marker = at(p + 1)
+                val len = be16(p + 2)
+                if (marker == 0xE0 && at(p + 4) == 'J'.code && at(p + 11) > 0) {
+                    val unit = if (at(p + 11) == 2) 2.54f else 1f
+                    dx = be16(p + 12) * unit
+                    dy = be16(p + 14) * unit
+                }
+                if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                    h = be16(p + 5)
+                    w = be16(p + 7)
+                    break
+                }
+                p += 2 + len
+            }
+        }
+        if (w <= 0 || h <= 0) return null
+        if (dx < 10f) dx = 96f
+        if (dy < 10f) dy = 96f
+        return w * 72f / dx to h * 72f / dy
+    }
+
+    /** Recorte "rect(cima, direita, baixo, esquerda)", medido no tamanho natural da figura. */
+    private fun cropped(href: String, clip: String?): Picture {
+        if (clip == null || !clip.startsWith("rect(")) return Picture(href)
+        val v = clip.removePrefix("rect(").removeSuffix(")").split(',', ' ').filter { it.isNotBlank() }.map { length(it.trim()) }
+        if (v.size != 4 || v.all { it == 0f }) return Picture(href)
+        val (w, h) = bytes(href)?.let { naturalSize(it) } ?: return Picture(href)
+        return Picture(href, v[3] / w, v[0] / h, v[1] / w, v[2] / h)
+    }
+
+    private val pathToken = Regex("[A-Za-z]|[^\\sA-Za-z]+")
+
+    /** Desenho livre só com números (M, L, C, Z): vira "path …" em frações da caixa; senão, null. */
+    private fun freeform(g: Element): String? {
+        val d = g.attr("draw:enhanced-path")
+        if (d.isEmpty() || d.contains('?') || d.contains('$')) return null
+        val box = g.attr("drawooo:sub-view-size").ifEmpty { g.attr("svg:viewBox").split(' ').takeLast(2).joinToString(" ") }
+            .split(' ').mapNotNull { it.toFloatOrNull() }
+        if (box.size < 2 || box[0] <= 0f || box[1] <= 0f) return null
+        val out = StringBuilder("path")
+        var command = ""
+        val numbers = ArrayList<Float>()
+        for (m in pathToken.findAll(d)) {
+            val t = m.value
+            if (t[0].isLetter()) {
+                if (numbers.isNotEmpty()) return null
+                command = t
+                if (t == "Z") out.append(" Z") else if (t !in listOf("M", "L", "C", "N", "F", "S")) return null
+                continue
+            }
+            numbers.add(t.toFloatOrNull() ?: return null)
+            val need = if (command == "C") 6 else 2
+            if (numbers.size == need) {
+                out.append(' ').append(command)
+                numbers.forEachIndexed { i, n -> out.append(' ').append(n / box[i % 2]) }
+                numbers.clear()
+                if (command == "M") command = "L" // pontos seguintes ligam por linha
+            }
+        }
+        return if (out.length > 4) out.toString() else null
     }
 
     private fun fillPicture(chain: List<Element>, section: String): Picture? {
@@ -165,7 +250,10 @@ internal class OdpReader(private val zip: ZipFile) {
         return TextBody(
             out, pad("fo:padding-left", 7.2f), pad("fo:padding-top", 3.6f), pad("fo:padding-right", 7.2f), pad("fo:padding-bottom", 3.6f),
             when (prop(chain, "style:graphic-properties", "draw:textarea-vertical-align")) { "middle" -> 1; "bottom" -> 2; else -> 0 },
-            1f, prop(chain, "style:graphic-properties", "fo:wrap-option") != "no-wrap"
+            1f, prop(chain, "style:graphic-properties", "fo:wrap-option") != "no-wrap",
+            // o LibreOffice só reduz a letra quando isto está marcado; senão o texto passa da caixa
+            prop(chain, "style:graphic-properties", "style:shrink-to-fit") == "true" ||
+                prop(chain, "style:graphic-properties", "draw:fit-to-size") == "true"
         )
     }
 
@@ -240,10 +328,26 @@ internal class OdpReader(private val zip: ZipFile) {
             }
             flipH = it.attr("draw:mirror-horizontal") == "true"
             flipV = it.attr("draw:mirror-vertical") == "true"
+            // conectores do PowerPoint e desenhos livres
+            if (type == "mso-spt32" || type == "mso-spt20" || type == "line" || type.contains("onnector")) geom = "line"
+            else if (type == "non-primitive") freeform(it)?.let { path -> geom = path }
         }
 
         val fill = if (geom == "line") null else fill(all, "style:graphic-properties")
         val stroke = prop(all, "style:graphic-properties", "draw:stroke")
+        fun g(name: String) = prop(all, "style:graphic-properties", name)
+        var dash: FloatArray? = null
+        if (stroke == "dash") {
+            val def = named[g("draw:stroke-dash")]
+            val on = length(def?.attr("draw:dots1-length") ?: "").takeIf { it > 0 } ?: 3f
+            val off = length(def?.attr("draw:distance") ?: "").takeIf { it > 0 } ?: 3f
+            dash = floatArrayOf(on, off)
+        }
+        fun dot(end: String): Float {
+            val name = g("draw:marker-$end") ?: return 0f
+            return if (name.contains("Oval", true) || name.contains("Circle", true))
+                length(g("draw:marker-$end-width") ?: "").takeIf { it > 0 } ?: 6f else 0f
+        }
         val line = if (stroke == "solid" || stroke == "dash" || (geom == "line" && stroke != "none"))
             color(prop(all, "style:graphic-properties", "svg:stroke-color")) ?: 0xFF000000.toInt() else null
         val width = length(prop(all, "style:graphic-properties", "svg:stroke-width") ?: "").takeIf { it > 0 } ?: 0.75f
@@ -263,7 +367,7 @@ internal class OdpReader(private val zip: ZipFile) {
                 val good = images.firstOrNull { i ->
                     i.attr("xlink:href").substringAfterLast('.').lowercase() in setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")
                 }
-                if (good != null) picture = Picture(good.attr("xlink:href"))
+                if (good != null) picture = cropped(good.attr("xlink:href"), prop(all, "style:graphic-properties", "fo:clip"))
                 else {
                     out.add(placeholderBox(x, y, w, h, if (e.getElementsByTag("draw:object").isEmpty()) "Figura" else "Objeto"))
                     return
@@ -273,7 +377,7 @@ internal class OdpReader(private val zip: ZipFile) {
                 return
             }
         } else text = body(e, all, ctx)
-        out.add(Shape(x, y, w, h, geom, fill, line, width, picture, text, rotation, flipH, flipV))
+        out.add(Shape(x, y, w, h, geom, fill, line, width, picture, text, rotation, flipH, flipV, dash, dot("start"), dot("end")))
     }
 
     private fun table(t: Element, left: Float, top: Float, width: Float, height: Float, number: Int, out: ArrayList<Shape>) {

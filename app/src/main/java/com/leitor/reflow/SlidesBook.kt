@@ -3,6 +3,7 @@ package com.leitor.reflow
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -92,6 +93,19 @@ object SlidesBook {
                 for (i in 2 until v.size step 2) p.lineTo(x + v[i] * w, y + v[i + 1] * h)
                 p.close()
             }
+            if (geom.startsWith("path ")) { // desenho livre, em frações da caixa
+                val t = geom.split(' ')
+                var i = 1
+                fun px(k: Int) = x + t[k].toFloat() * w
+                fun py(k: Int) = y + t[k].toFloat() * h
+                while (i < t.size) when (t[i]) {
+                    "M" -> { p.moveTo(px(i + 1), py(i + 2)); i += 3 }
+                    "L" -> { p.lineTo(px(i + 1), py(i + 2)); i += 3 }
+                    "C" -> { p.cubicTo(px(i + 1), py(i + 2), px(i + 3), py(i + 4), px(i + 5), py(i + 6)); i += 7 }
+                    else -> { p.close(); i++ }
+                }
+                return p
+            }
             when (geom) {
                 "ellipse" -> p.addOval(r, Path.Direction.CW)
                 "roundRect" -> p.addRoundRect(r, minOf(w, h) * 0.16f, minOf(w, h) * 0.16f, Path.Direction.CW)
@@ -122,11 +136,13 @@ object SlidesBook {
             paint.shader = null
         }
 
-        override fun stroke(geom: String, x: Float, y: Float, w: Float, h: Float, color: Int, width: Float) {
+        override fun stroke(geom: String, x: Float, y: Float, w: Float, h: Float, color: Int, width: Float, dash: FloatArray?) {
             paint.style = Paint.Style.STROKE
             paint.color = color
             paint.strokeWidth = maxOf(width, 1f / k)
+            paint.pathEffect = dash?.let { DashPathEffect(it, 0f) }
             canvas.drawPath(path(geom, x, y, w, h), paint)
+            paint.pathEffect = null
         }
 
         override fun picture(bytes: ByteArray?, x: Float, y: Float, w: Float, h: Float, crop: Picture) {

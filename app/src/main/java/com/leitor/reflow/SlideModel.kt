@@ -23,7 +23,8 @@ class TextBody(
     val left: Float = 7.2f, val top: Float = 3.6f, val right: Float = 7.2f, val bottom: Float = 3.6f,
     val anchor: Int = 0, // 0 em cima, 1 no meio, 2 embaixo
     val scale: Float = 1f,
-    val wrap: Boolean = true
+    val wrap: Boolean = true,
+    val shrink: Boolean = true // reduzir a letra quando o texto não cabe
 )
 
 class Fill(val color: Int, val color2: Int = color, val angle: Float = 90f)
@@ -40,7 +41,10 @@ class Shape(
     val text: TextBody? = null,
     val rotation: Float = 0f,
     val flipH: Boolean = false,
-    val flipV: Boolean = false
+    val flipV: Boolean = false,
+    val dash: FloatArray? = null, // traço e intervalo, em pontos
+    val startDot: Float = 0f, // diâmetro da bolinha na ponta da linha (0 = sem)
+    val endDot: Float = 0f
 )
 
 class Slide(val background: Fill?, val backPicture: Picture?, val shapes: List<Shape>)
@@ -52,7 +56,7 @@ interface Painter {
     fun measure(text: String, style: Style, scale: Float): Float
     fun text(text: String, x: Float, baseline: Float, style: Style, scale: Float)
     fun fill(geom: String, x: Float, y: Float, w: Float, h: Float, fill: Fill)
-    fun stroke(geom: String, x: Float, y: Float, w: Float, h: Float, color: Int, width: Float)
+    fun stroke(geom: String, x: Float, y: Float, w: Float, h: Float, color: Int, width: Float, dash: FloatArray? = null)
     fun picture(bytes: ByteArray?, x: Float, y: Float, w: Float, h: Float, crop: Picture)
     fun save()
     fun rotate(degrees: Float, cx: Float, cy: Float)
@@ -75,9 +79,19 @@ object SlideLayout {
         if (s.rotation != 0f) p.rotate(s.rotation, cx, cy)
         p.save()
         if (s.flipH || s.flipV) p.flip(s.flipH, s.flipV, cx, cy)
-        s.fill?.let { p.fill(s.geom, s.x, s.y, s.w, s.h, it) }
+        // sem altura ou sem largura é um traço: o Android não desenha retângulo assim
+        val thin = s.picture == null && (s.w < 1f || s.h < 1f)
+        val geom = if (thin) "line" else s.geom
+        s.fill?.let { p.fill(geom, s.x, s.y, s.w, s.h, it) }
         s.picture?.let { p.picture(deck.image(it.key), s.x, s.y, s.w, s.h, it) }
-        s.line?.let { p.stroke(s.geom, s.x, s.y, s.w, s.h, it, s.lineWidth) }
+        s.line?.let { color ->
+            p.stroke(geom, s.x, s.y, s.w, s.h, color, s.lineWidth, s.dash)
+            fun dot(x: Float, y: Float, d: Float) {
+                if (d > 0f) p.fill("ellipse", x - d / 2, y - d / 2, d, d, Fill(color))
+            }
+            dot(s.x, s.y, s.startDot)
+            dot(s.x + s.w, s.y + s.h, s.endDot)
+        }
         p.restore() // o texto não é espelhado
         s.text?.let { text(s, it, p) }
         p.restore()
@@ -147,7 +161,7 @@ object SlideLayout {
         var lines = lines(body, width, p, scale)
         fun total() = lines.sumOf { (it.before + it.height + it.after).toDouble() }.toFloat()
         // texto maior que a caixa (as fontes do celular diferem das do computador): reduz um pouco
-        while (height > 10f && total() > height * 1.04f && scale > body.scale * 0.55f) {
+        while (body.shrink && height > 10f && total() > height * 1.04f && scale > body.scale * 0.55f) {
             scale *= 0.93f
             lines = lines(body, width, p, scale)
         }
@@ -176,9 +190,15 @@ object SlideLayout {
                 p.text(para.bullet, bx, base, bs, scale)
                 if (para.align == 0 || para.align == 3) x = maxOf(x, bx + w)
             }
-            for (piece in line.pieces) {
-                p.text(piece.text, x, base, piece.style, scale)
-                x += piece.width
+            // palavras do mesmo estilo são desenhadas juntas, para o espaçamento ficar uniforme
+            var i = 0
+            while (i < line.pieces.size) {
+                val style = line.pieces[i].style
+                val run = StringBuilder()
+                while (i < line.pieces.size && line.pieces[i].style === style) run.append(line.pieces[i++].text)
+                val t = run.toString()
+                p.text(t, x, base, style, scale)
+                x += p.measure(t, style, scale)
             }
             y += line.height + line.after
         }

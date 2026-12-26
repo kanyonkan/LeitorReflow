@@ -214,7 +214,8 @@ internal class PptxReader(private val zip: ZipFile) {
         }
         return TextBody(
             paras, inset("lIns", 7.2f), inset("tIns", 3.6f), inset("rIns", 7.2f), inset("bIns", 3.6f),
-            when (find(bodyPr, "anchor")) { "ctr" -> 1; "b" -> 2; else -> 0 }, scale, find(bodyPr, "wrap") != "none"
+            when (find(bodyPr, "anchor")) { "ctr" -> 1; "b" -> 2; else -> 0 }, scale, find(bodyPr, "wrap") != "none",
+            bodyPr.none { it.child("a:spAutoFit") != null } // caixa que cresce com o texto não reduz a letra
         )
     }
 
