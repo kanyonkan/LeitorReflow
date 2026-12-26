@@ -93,7 +93,7 @@ object SlideLayout {
             dot(s.x + s.w, s.y + s.h, s.endDot)
         }
         p.restore() // o texto não é espelhado
-        s.text?.let { text(s, it, p) }
+        s.text?.let { text(deck, s, it, p) }
         p.restore()
     }
 
@@ -153,7 +153,7 @@ object SlideLayout {
         return out
     }
 
-    private fun text(s: Shape, body: TextBody, p: Painter) {
+    private fun text(deck: Deck, s: Shape, body: TextBody, p: Painter) {
         if (body.paras.all { q -> q.runs.all { it.text.isBlank() } }) return
         val width = maxOf(10f, s.w - body.left - body.right)
         val height = s.h - body.top - body.bottom
@@ -165,11 +165,19 @@ object SlideLayout {
             scale *= 0.93f
             lines = lines(body, width, p, scale)
         }
-        var y = s.y + body.top + when (body.anchor) {
+        fun start() = s.y + body.top + when (body.anchor) {
             1 -> (height - total()) / 2
             2 -> height - total()
             else -> 0f
         }
+        // as fontes do celular podem ser mais largas que as do arquivo: o texto não deve sair do slide
+        val straight = s.rotation == 0f
+        while (straight && (start() < 0f || start() + total() > deck.height) && scale > body.scale * 0.6f) {
+            scale *= 0.96f
+            lines = lines(body, width, p, scale)
+        }
+        var y = start()
+        if (straight) y = maxOf(0f, minOf(y, deck.height - total()))
         for (line in lines) {
             y += line.before
             val para = line.para
