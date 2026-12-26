@@ -116,6 +116,12 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/msword" />
             </intent-filter>
             <intent-filter>
@@ -229,6 +235,9 @@
                 <data android:pathPattern=".*\\.[pP][pP][tT][xX]" />
                 <data android:pathPattern=".*\\..*\\.[pP][pP][tT][xX]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[pP][pP][tT][xX]" />
+                <data android:pathPattern=".*\\.[oO][dD][pP]" />
+                <data android:pathPattern=".*\\..*\\.[oO][dD][pP]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[oO][dD][pP]" />
                 <data android:pathPattern=".*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[dD][oO][cC][xX]" />
