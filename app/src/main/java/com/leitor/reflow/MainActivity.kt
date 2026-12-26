@@ -471,7 +471,7 @@ class MainActivity : AppCompatActivity() {
         // região vertical onde o toque vale (fração da altura da tela): antes 0.25–0.75
         val INSTRUCTIONS = """Para abrir arquivos e fechar esta janela: toque no botão grande acima duas vezes.
 
-Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, MOBI, TXT, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG, HEIC, HEIF, HIF, ICO
+Arquivos suportados: PDF, EPUB, DOCX, DOC, ODT, MOBI, TXT, RTF, AZW, PPT, PPTX, CBZ, CBR, CB7, JPG, JPEG, PNG, GIF, WEBP, AVIF, SVG, HEIC, HEIF, HIF, ICO
 
 Este programa também cria e edita arquivos TXT.
 Pode fazê-lo diretamente tocando no botão pequeno "TXT" acima (dentro do botão grande), ou pelos botões da interface de arquivos TXT (quando abre um arquivo TXT).
@@ -534,6 +534,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private val reflowTargets = ArrayList<LinkTarget>()
     private var pagesUri: Uri? = null
     private var pagesComplete = false
+    private var docKind = "" // formato convertido para EPUB ao abrir: MOBI, AZW, RTF, PPT ou PPTX
     private var docIsMobi = false // MOBI: convertido para EPUB ao abrir (também marca docIsEpub)
     private var docIsEpub = false // arquivo aberto é EPUB (só Refluxo, sem modo Original)
     private var docIsDocx = false // arquivo aberto é DOCX (também vale para DOC: mesmo comportamento)
@@ -2124,7 +2125,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
 
     private fun updateLabels() {
         modeBtn.text = if (docIsOdt) (if (odtApprox) "ODT Modo Refluxo" else "ODT Modo Aproximado")
-        else if (docIsMobi) "MOBI: só Refluxo"
+        else if (docKind.isNotEmpty()) "$docKind: só Refluxo"
         else if (docIsEpub) "EPUB: só Refluxo"
         else if (docIsTxt) "TXT: só Refluxo"
         else if (docIsDoc) "DOC: só Refluxo"
@@ -2211,7 +2212,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private fun launchPicker() {
         pickWithManager(
             arrayOf(
-                "application/pdf", "application/epub+zip", "application/x-mobipocket-ebook", "application/msword", "text/plain", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml", "image/heic", "image/heif", "image/x-icon", "image/vnd.microsoft.icon",
+                "application/pdf", "application/epub+zip", "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "application/rtf", "text/rtf", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/msword", "text/plain", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/svg+xml", "image/heic", "image/heif", "image/x-icon", "image/vnd.microsoft.icon",
                 "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz", "application/x-cbr", "application/x-cb7", "application/x-7z-compressed",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/vnd.oasis.opendocument.text",
@@ -2783,7 +2784,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         }
         if (docIsDocx || docIsEpub) {
             Toast.makeText(
-                this, "${if (docIsComic) "Quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docIsMobi) "MOBI" else "EPUB"} só tem o modo Refluxo.", Toast.LENGTH_SHORT
+                this, "${if (docIsComic) "Quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docKind.isNotEmpty()) docKind else "EPUB"} só tem o modo Refluxo.", Toast.LENGTH_SHORT
             ).show()
             return
         }
@@ -3178,7 +3179,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         val extTxt = when {
             docIsImage -> (comicFiles.getOrNull(currentPage())?.extension?.lowercase()?.ifEmpty { null } ?: currentExt.ifEmpty { "jpg" })
             docIsComic -> currentExt.ifEmpty { "cbz" }
-            docIsMobi -> "mobi"
+            docKind.isNotEmpty() -> docKind.lowercase()
             docIsEpub -> "epub"
             docIsTxt -> "txt"
             docIsDoc -> "doc"
@@ -3703,13 +3704,22 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             mime == "application/x-cb7" || mime == "application/x-7z-compressed" ||
             mime == "application/vnd.comicbook+zip" || mime == "application/vnd.comicbook-rar" ||
             mime == "application/x-cbz" || mime == "application/x-cbr"
-        docIsMobi = !docIsComic && (mime == "application/x-mobipocket-ebook" || lowName.endsWith(".mobi"))
-        docIsEpub = docIsMobi || !docIsComic && (mime == "application/epub+zip" ||
+        val ext = lowName.substringAfterLast('.', "")
+        docKind = if (docIsComic) "" else when {
+            ext == "azw" || ext == "azw3" || mime == "application/vnd.amazon.ebook" -> "AZW"
+            ext == "mobi" || mime == "application/x-mobipocket-ebook" -> "MOBI"
+            ext == "rtf" || mime == "application/rtf" || mime == "text/rtf" -> "RTF"
+            ext == "pptx" || mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "PPTX"
+            ext == "ppt" || mime == "application/vnd.ms-powerpoint" -> "PPT"
+            else -> ""
+        }
+        docIsMobi = docKind == "MOBI" || docKind == "AZW"
+        docIsEpub = docKind.isNotEmpty() || !docIsComic && (mime == "application/epub+zip" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".epub"))
         docIsDocx = mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".docx")
-        docIsDoc = mime == "application/msword" ||
-            (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".doc")
+        docIsDoc = docKind.isEmpty() && (mime == "application/msword" ||
+            (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".doc"))
         if (docIsDoc) docIsDocx = true
         docIsOdt = !docIsComic && (mime == "application/vnd.oasis.opendocument.text" ||
             (name ?: uri.lastPathSegment ?: "").lowercase().endsWith(".odt"))
@@ -3723,12 +3733,12 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 (mime != null && mime.startsWith("image/") && mime != "image/*"))
         if (docIsImage) docIsComic = true // reaproveita o visualizador e os gestos dos quadrinhos
         val rawName = name ?: uri.lastPathSegment ?: ""
-        currentExt = Regex("(?i)\\.(pdf|epub|mobi|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
-        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|mobi|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$"), "")
+        currentExt = Regex("(?i)\\.(pdf|epub|mobi|azw3|azw|rtf|pptx|ppt|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$").find(rawName)?.groupValues?.get(1)?.lowercase() ?: ""
+        currentName = rawName.replace(Regex("(?i)\\.(pdf|epub|mobi|azw3|azw|rtf|pptx|ppt|docx|doc|odt|txt|cbz|cbr|cb7|jpg|jpeg|png|gif|webp|avif|svg|heic|heif|hif|ico)$"), "")
         currentFullName = if (rawName.isBlank()) "" else if (currentExt.isNotEmpty()) rawName else rawName + "." + when {
             docIsImage -> "jpg"
             docIsComic -> "cbz"
-            docIsMobi -> "mobi"
+            docKind.isNotEmpty() -> docKind.lowercase()
             docIsEpub -> "epub"
             docIsTxt -> "txt"
             docIsDoc -> "doc"
@@ -4232,7 +4242,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private fun showEpub(uri: Uri, token: Int) {
         if (pagesUri == uri && pagesComplete) {
             reflowAdapter.notifyDataSetChanged()
-            status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docIsMobi) "MOBI" else "EPUB"}"
+            status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docKind.isNotEmpty()) docKind else "EPUB"}"
             loadPct = -1
             applyPendingFrac(pages.size)
             restorePending()
@@ -4269,12 +4279,20 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 } else if (docIsDoc) {
                     val iz = File(cacheDir, "doc_img_${System.identityHashCode(this@MainActivity)}.zip")
                     try { iz.delete() } catch (_: Throwable) {}
-                    val r = DocBook.load(f, iz)
+                    // muitos ".doc" são na verdade RTF
+                    val r = if (RtfBook.isRtf(f)) {
+                        RtfBook.toEpub(f, iz)
+                        EpubBook.load(iz)
+                    } else DocBook.load(f, iz)
                     if (iz.exists() && iz.length() > 0) zipSrc = iz // figuras extraídas do .doc
                     r
-                } else if (docIsOdt) OdtBook.load(f) else if (docIsDocx) DocxBook.load(f) else if (docIsMobi) {
+                } else if (docIsOdt) OdtBook.load(f) else if (docIsDocx) DocxBook.load(f) else if (docKind.isNotEmpty()) {
                     val ep = File(cacheDir, "mobi_${System.identityHashCode(this@MainActivity)}.epub")
-                    MobiBook.toEpub(f, ep)
+                    when (docKind) {
+                        "RTF" -> RtfBook.toEpub(f, ep)
+                        "PPT", "PPTX" -> SlidesBook.toEpub(f, ep)
+                        else -> MobiBook.toEpub(f, ep)
+                    }
                     zipSrc = ep // as figuras são lidas do EPUB convertido
                     EpubBook.load(ep)
                 } else EpubBook.load(f)
@@ -4285,7 +4303,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                     reflowTargets.addAll(book.targets)
                     for (p in book.pages) pages.add(PageText(p.text, p.spans, true, p.image, p.fmts))
                     reflowAdapter.notifyDataSetChanged()
-                    status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docIsMobi) "MOBI" else "EPUB"}"
+                    status.text = "${pages.size} páginas · ${if (docIsComic) "quadrinhos" else if (docIsTxt) "TXT" else if (docIsDoc) "DOC" else if (docIsOdt) "ODT" else if (docIsDocx) "DOCX" else if (docKind.isNotEmpty()) docKind else "EPUB"}"
                     pagesComplete = true
                     loadPct = -1
                     applyPendingFrac(pages.size)
@@ -6618,7 +6636,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         txtHome = false
         currentKey = ""
         currentFullName = ""
-        docIsMobi = false; docIsEpub = false; docIsDocx = false; docIsOdt = false; docIsDoc = false
+        docKind = ""; docIsMobi = false; docIsEpub = false; docIsDocx = false; docIsOdt = false; docIsDoc = false
         docIsTxt = false; docIsComic = false; docIsImage = false
         pages.clear()
         reflowTargets.clear()

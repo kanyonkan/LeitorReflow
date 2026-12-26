@@ -42,7 +42,7 @@ object DocBook {
 
     // ------------------------------------------------------------------ contêiner OLE
 
-    private class Cfb(val data: ByteArray) {
+    internal class Cfb(val data: ByteArray) {
         private val ss: Int
         private val mss: Int
         private val cutoff: Int
