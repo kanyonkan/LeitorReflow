@@ -80,6 +80,12 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/msword" />
             </intent-filter>
             <intent-filter>
@@ -175,6 +181,9 @@
                 <data android:pathPattern=".*\\.[eE][pP][uU][bB]" />
                 <data android:pathPattern=".*\\..*\\.[eE][pP][uU][bB]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[eE][pP][uU][bB]" />
+                <data android:pathPattern=".*\\.[mM][oO][bB][iI]" />
+                <data android:pathPattern=".*\\..*\\.[mM][oO][bB][iI]" />
+                <data android:pathPattern=".*\\..*\\..*\\.[mM][oO][bB][iI]" />
                 <data android:pathPattern=".*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\.[dD][oO][cC][xX]" />
                 <data android:pathPattern=".*\\..*\\..*\\.[dD][oO][cC][xX]" />
@@ -234,5 +243,10 @@
             android:authorities="com.leitor.reflow.share"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <service
+            android:name=".CloseService"
+            android:exported="false"
+            android:stopWithTask="false" />
     </application>
 </manifest>
