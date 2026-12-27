@@ -1704,12 +1704,24 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         row1.addView(modeBtn)
         val btnMinus = makeBtn("A−") { changeSize(-1) }
         val btnPlus = makeBtn("A+") { changeSize(+1) }
+        val btnOne = makeBtn("x1") { resetSize() }
+        btnOne.contentDescription = "Voltar ao zoom x1"
         sizeBtns.add(btnMinus)
         sizeBtns.add(btnPlus)
+        sizeBtns.add(btnOne)
         row1.addView(btnMinus)
+        row1.addView(btnOne)
         row1.addView(btnPlus)
         themeBtn = makeBtn("") { toggleTheme() }
         row1.addView(themeBtn)
+        // A−, x1, A+ e Noite um pouco mais estreitos, para caber o x1
+        (btnMinus.layoutParams as LinearLayout.LayoutParams).weight = 0.75f
+        (btnOne.layoutParams as LinearLayout.LayoutParams).weight = 0.65f
+        (btnPlus.layoutParams as LinearLayout.LayoutParams).weight = 0.75f
+        (themeBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.9f
+        themeBtn.textSize = 12f
+        themeBtn.maxLines = 1
+        themeBtn.setPadding(dp(1), 0, dp(1), 0)
         val searchBtn = makeBtn("🔍") { onSearchClick() }
         searchBtnRef = searchBtn
         (searchBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.6f
@@ -2026,7 +2038,11 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         applyWidth()
         list.adapter?.notifyDataSetChanged()
         if (pg >= 0) {
-            val fix = Runnable { lm().scrollToPositionWithOffset(pg, 0) }
+            val fix = Runnable {
+                lm().scrollToPositionWithOffset(pg, 0)
+                // modo Original com zoom: depois de girar, a página volta ao meio da tela
+                if (!reflowMode && zoom > 1f) hScroll.scrollTo(((listWidth - hScroll.width) / 2).coerceAtLeast(0), 0)
+            }
             list.post(fix)
             list.postDelayed(fix, 250)
         }
@@ -2496,6 +2512,38 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         }
     }
 
+    /** Botão "x1": volta ao zoom padrão (no Refluxo, ao tamanho padrão do texto). */
+    private fun resetSize() {
+        if (reflowMode) {
+            if (textSp == TEXT_DEFAULT) return
+            textSp = TEXT_DEFAULT
+            saveDocSettings()
+            reflowAdapter.notifyDataSetChanged()
+            updatePageIndicator()
+        } else {
+            setZoom(1f, resources.displayMetrics.widthPixels / 2f)
+        }
+    }
+
+    /**
+     * Tamanho de uma página no deslizamento vertical (modo Original). Em pé, a largura da lista (tela x zoom).
+     * Com a tela deitada, o mesmo tamanho do deslizamento horizontal (no x1 a página inteira cabe na tela):
+     * assim a rotação não muda o nível de zoom de um formato para o outro.
+     */
+    private fun verticalPageSize(sz: IntArray): Pair<Int, Int> {
+        val screenW = resources.displayMetrics.widthPixels
+        val viewH = if (list.height > 0) list.height else resources.displayMetrics.heightPixels
+        // zoom < 1: proporcional à maior página do arquivo (menos em quadrinhos)
+        val rel = zoom < 1f && !docIsComic && refUsedW > 0 && refUsedH > 0
+        if (screenW > viewH) {
+            val fit = if (rel) minOf(screenW.toFloat() / refUsedW, viewH.toFloat() / refUsedH)
+            else minOf(screenW.toFloat() / sz[0], viewH.toFloat() / sz[1])
+            return Pair((sz[0] * fit * zoom).toInt().coerceAtLeast(1), (sz[1] * fit * zoom).toInt().coerceAtLeast(1))
+        }
+        val w = (if (zoom < 1f) (listWidth * zoom * (if (rel) sz[0].toFloat() / refUsedW else 1f)).toInt() else listWidth).coerceAtLeast(1)
+        return Pair(w, (w.toLong() * sz[1] / sz[0]).toInt().coerceAtLeast(1))
+    }
+
     /** Zoom do modo original: mantém a página em que você está e o ponto focal. */
     private fun setZoom(newZoom: Float, focusX: Float) {
         val old = zoom
@@ -2602,7 +2650,11 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             // a página que entra fica com o topo em y = 0 (sem a margem da lista), com ou sem zoom, e a rolagem lateral
             // no começo; foto: o centro dela no centro da tela
             val zoomed = !reflowMode && zoom > 1f
-            if (zoomed) hScroll.smoothScrollTo(if (docIsImage) ((listWidth - hScroll.width) / 2).coerceAtLeast(0) else 0, 0)
+            // tela deitada: a página pode ser mais estreita que a tela, e então fica no meio
+            if (zoomed) hScroll.smoothScrollTo(
+                if (docIsImage || v.width <= hScroll.width) ((listWidth - hScroll.width) / 2).coerceAtLeast(0)
+                else v.left.coerceAtLeast(0), 0
+            )
             val o = v.top - entryTop(v)
             val nv = lm().findViewByPosition(first + 1)
             val d1 = o - off
@@ -3259,7 +3311,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         if (!docIsImage) return pageTopY() - list.paddingTop
         if (fullPageItems) return -list.paddingTop // foto com zoom <= 1: o item já ocupa a tela toda (a imagem é centralizada dentro dele)
         val sz = sizes.getOrNull(t)
-        val h = if (sz != null && sz[0] > 0) (listWidth.toLong() * sz[1] / sz[0]).toInt() else 0
+        val h = if (sz != null && sz[0] > 0) verticalPageSize(sz).second else 0
         return (list.height - h) / 2 - list.paddingTop
     }
 
@@ -3297,7 +3349,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         // a página vizinha costuma estar fora da tela (páginas altas com zoom): então não está na lista ainda.
         // Calcula onde ela ficaria: altura pela proporção da imagem e o espaço de 6 dp entre as páginas
         val sz = sizes.getOrNull(t)
-        val estH = if (sz != null && sz[0] > 0) (listWidth.toLong() * sz[1] / sz[0]).toInt() else 0
+        val estH = if (sz != null && sz[0] > 0) verticalPageSize(sz).second else 0
         val gap = dp(6)
         val tvTop: Int
         val tvH: Int
@@ -7665,9 +7717,11 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 h.img.layoutParams =
                     FrameLayout.LayoutParams(displayW, displayH, Gravity.CENTER_HORIZONTAL or vGrav)
             } else {
-                displayW = (if (zoom < 1f) (listWidth * zoom * (if (rel) sz[0].toFloat() / refUsedW else 1f)).toInt() else listWidth).coerceAtLeast(1)
-                displayH = (displayW.toLong() * sz[1] / sz[0]).toInt().coerceAtLeast(1)
-                val lp = if (zoom < 1f) RecyclerView.LayoutParams(displayW, displayH).also {
+                val (vw, vh) = verticalPageSize(sz)
+                displayW = vw
+                displayH = vh
+                // página mais estreita que a lista (zoom < 1 ou tela deitada): fica centralizada
+                val lp = if (zoom < 1f || displayW != listWidth) RecyclerView.LayoutParams(displayW, displayH).also {
                     it.leftMargin = (listWidth - displayW) / 2
                 } else RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, displayH)
                 lp.bottomMargin = dp(6)
