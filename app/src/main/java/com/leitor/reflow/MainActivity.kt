@@ -461,6 +461,7 @@ class MainActivity : AppCompatActivity() {
         const val ZOOM_STEP = 0.25f
         const val ZOOM_MIN = 0.75f // mesma escala do Refluxo: níveis de 1/16 (1 sp), de x0,75 até ZOOM_MAX
         const val ZOOM_UNIT = 1f / 16f
+        const val TOP_BTN_DOC = "1 toque = Ocultar painel / 2 toques = Tela inicial do aplicativo"
         const val HOLD_FACTOR = 1.04f // A− / A+ segurados: cada passo do zoom automático
         // velocidade mínima (px/s) para o deslize virar a página; abaixo disso só move a página
         const val FAST_SWIPE = 1200f
@@ -1686,7 +1687,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
-        topBtn = makeBtn("Tela inicial do aplicativo") { onTopBtn() }
+        topBtn = makeBtn(TOP_BTN_DOC) { onTopBtnTap() }
         topBtn.textSize = 11f
         topBtn.setPadding(0, 0, 0, 0)
         topBtn.minHeight = 0
@@ -2188,7 +2189,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         editBtn.visibility = if (!noDoc && docIsTxt) View.VISIBLE else View.GONE
         txtBtn.visibility = if (big) View.VISIBLE else View.GONE
         closeBtn.visibility = if (big) View.VISIBLE else View.GONE
-        topBtn.text = if (noDoc) "Voltar para a tela anterior" else "Tela inicial do aplicativo"
+        topBtn.text = if (noDoc) "Voltar para a tela anterior" else TOP_BTN_DOC
+        topBtn.textSize = if (noDoc) 11f else 10f // com documento o texto é comprido: letra um pouco menor
+        topBtn.maxLines = 1
         rowOne.gravity = if (big) Gravity.TOP else Gravity.CENTER_VERTICAL
         rowOne.isBaselineAligned = !big // tela inicial: nada desloca o botão grande, para as faixas ficarem coladas
         recentBtn.visibility = if (big && !recentOpen) View.VISIBLE else View.GONE
@@ -6770,6 +6773,29 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
 
     /** Fecha o documento aberto sem sair do aplicativo: volta à tela inicial (só o botão Abrir). */
     /** Faixa fina do alto: num documento, vai à tela inicial; na tela inicial, volta ao documento de onde se saiu. */
+    private var topTap: Runnable? = null // 1º toque na faixa do alto, à espera de um possível 2º
+
+    /**
+     * Faixa do alto com documento aberto: 1 toque oculta o menu e o número da página (como o toque no centro);
+     * 2 toques vão para a tela inicial. Na tela inicial, 1 toque volta à tela anterior.
+     */
+    private fun onTopBtnTap() {
+        val pending = topTap
+        topTap = null
+        if (pending != null) main.removeCallbacks(pending)
+        if (currentUri == null || pending != null) {
+            onTopBtn()
+            return
+        }
+        val uri = currentUri
+        val r = Runnable {
+            topTap = null
+            if (currentUri == uri && barVisible) toggleBar()
+        }
+        topTap = r
+        main.postDelayed(r, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+    }
+
     private fun onTopBtn() {
         val u = currentUri
         if (u != null) {
