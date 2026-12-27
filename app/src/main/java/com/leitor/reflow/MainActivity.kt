@@ -2576,6 +2576,9 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private fun cyclePageLayout() {
         // guarda a página atual para continuar nela no novo formato
         if (pendingPage < 0 && (list.adapter?.itemCount ?: 0) > 0) pendingPage = currentPage()
+        // com zoom: guarda também onde o topo da página está na tela, para ela não sair do lugar
+        val keepPage = pendingPage
+        val keepTop = if (!reflowMode && zoom > 1f) pageTopOnScreen(keepPage) else null
         pageLayout = 1 - pageLayout
         if (docIsImage) getSharedPreferences("leitor", MODE_PRIVATE).edit().putInt("imgLayout", pageLayout).apply() // fotos: vale para todas
         saveDocSettings()
@@ -2586,8 +2589,35 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         applyTheme()
         updateLabels()
         restorePending()
+        if (keepTop != null) restorePageTop(keepPage, keepTop)
         updatePageIndicator()
         if (keepX > 0) hScroll.doOnNextLayout { hScroll.scrollTo(keepX, 0) }
+    }
+
+    /** Modo Original: altura na tela em que está o topo da página [p] (negativa se já passou do topo). */
+    private fun pageTopOnScreen(p: Int): Int? {
+        if (p < 0) return null
+        val v = lm().findViewByPosition(p) ?: return null
+        if (!isBook) return v.top
+        // horizontal: a página rola por dentro da própria tela
+        val sv = v as? ScrollView ?: return null
+        val img = (sv.getChildAt(0) as? ViewGroup)?.getChildAt(0) ?: return null
+        return img.top - sv.scrollY
+    }
+
+    /** Depois de trocar o formato: põe o topo da página [p] na mesma altura [top] em que estava. */
+    private fun restorePageTop(p: Int, top: Int) {
+        if (p >= (list.adapter?.itemCount ?: 0)) return
+        if (!isBook) {
+            lm().scrollToPositionWithOffset(p, top - list.paddingTop)
+            return
+        }
+        // horizontal: só dá para rolar a página depois que ela for montada na tela
+        list.doOnNextLayout {
+            val sv = lm().findViewByPosition(p) as? ScrollView ?: return@doOnNextLayout
+            val img = (sv.getChildAt(0) as? ViewGroup)?.getChildAt(0) ?: return@doOnNextLayout
+            sv.scrollTo(0, (img.top - top).coerceAtLeast(0))
+        }
     }
 
     /** Chave de ajuste deste PDF (cada PDF tem os seus). */
