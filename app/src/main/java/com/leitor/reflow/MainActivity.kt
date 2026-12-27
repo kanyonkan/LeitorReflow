@@ -1,5 +1,6 @@
 package com.leitor.reflow
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -460,6 +461,7 @@ class MainActivity : AppCompatActivity() {
         const val ZOOM_STEP = 0.25f
         const val ZOOM_MIN = 0.75f // mesma escala do Refluxo: níveis de 1/16 (1 sp), de x0,75 até ZOOM_MAX
         const val ZOOM_UNIT = 1f / 16f
+        const val HOLD_FACTOR = 1.04f // A− / A+ segurados: cada passo do zoom automático
         // velocidade mínima (px/s) para o deslize virar a página; abaixo disso só move a página
         const val FAST_SWIPE = 1200f
         // distância da inércia do deslize = velocidade (px/s) x este tempo, limitada à página
@@ -1059,7 +1061,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                         dblTime = SystemClock.uptimeMillis()
                         root.postDelayed(r, TRIPLE_WINDOW)
                     } else {
-                        changeSize(+1)
+                        changeSize(+1, coarse = true)
                     }
                     return true
                 }
@@ -1709,6 +1711,8 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         sizeBtns.add(btnMinus)
         sizeBtns.add(btnPlus)
         sizeBtns.add(btnOne)
+        holdToRepeat(btnMinus, -1)
+        holdToRepeat(btnPlus, +1)
         row1.addView(btnMinus)
         row1.addView(btnOne)
         row1.addView(btnPlus)
@@ -2050,6 +2054,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
 
     override fun onPause() {
         super.onPause()
+        stopZoomRepeat()
         // gravação imediata (commit): se o app for fechado à força logo depois, não se perde
         savePage(true)
         saveCenter(true)
@@ -2488,14 +2493,15 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         saveDocSettings()
     }
 
-    private fun changeSize(dir: Int) {
+    /** Um passo de zoom (1/16). [coarse]: toque duplo em foto, que dá um passo maior (25% acima de x1). */
+    private fun changeSize(dir: Int, coarse: Boolean = false) {
         if (reflowMode) {
             textSp = snapLevel(textSp, dir).coerceIn(TEXT_MIN, TEXT_MAX)
             saveDocSettings()
             reflowAdapter.notifyDataSetChanged()
             updatePageIndicator()
-        } else if (docIsImage) {
-            // fotos: abaixo de x1 os degraus de 1/16 (como nos demais arquivos); acima, degraus de 25% (1; 1,25; 1,56; 1,95…)
+        } else if (docIsImage && coarse) {
+            // toque duplo em foto: abaixo de x1 os degraus de 1/16; acima, degraus de 25% (1; 1,25; 1,56; 1,95…)
             val eps = 0.001f
             val levels = ArrayList<Float>()
             var k = ZOOM_MIN * 16f
@@ -2511,6 +2517,64 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             setZoom(sp * ZOOM_UNIT, resources.displayMetrics.widthPixels / 2f)
         }
     }
+
+    private var zoomRepeat: Runnable? = null
+
+    private fun stopZoomRepeat() {
+        zoomRepeat?.let { main.removeCallbacks(it) }
+        zoomRepeat = null
+    }
+
+    /** A− / A+: tocar e segurar faz o zoom correr sozinho até soltar (o toque curto continua valendo um passo). */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun holdToRepeat(btn: Button, dir: Int) {
+        btn.setOnLongClickListener {
+            if (SystemClock.uptimeMillis() - barShownAt < 500) return@setOnLongClickListener true
+            stopZoomRepeat()
+            val r = object : Runnable {
+                override fun run() {
+                    if (!btn.isShown) {
+                        stopZoomRepeat()
+                        return
+                    }
+                    holdStep(dir)
+                    main.postDelayed(this, if (reflowMode) 150L else 100L)
+                }
+            }
+            zoomRepeat = r
+            r.run()
+            true
+        }
+        btn.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) stopZoomRepeat()
+            false
+        }
+    }
+
+    /**
+     * Um passo do zoom automático: proporcional (4% do nível atual), para o crescimento parecer constante
+     * em toda a faixa. Ao cruzar o x1, para exatamente nele por um passo.
+     */
+    private fun holdStep(dir: Int) {
+        val factor = if (dir > 0) HOLD_FACTOR else 1f / HOLD_FACTOR
+        if (reflowMode) {
+            var t = (textSp * factor).coerceIn(TEXT_MIN, TEXT_MAX)
+            if ((textSp - TEXT_DEFAULT) * (t - TEXT_DEFAULT) < 0f) t = TEXT_DEFAULT
+            if (t == textSp) return
+            textSp = t
+            saveDocSettings()
+            reflowAdapter.notifyDataSetChanged()
+            updatePageIndicator()
+            return
+        }
+        var z = zoom * factor
+        if ((zoom - 1f) * (z - 1f) < 0f) z = 1f
+        setZoom(z, resources.displayMetrics.widthPixels / 2f)
+    }
+
+    /** Desenho já pronto da página [position] em outro tamanho: fica na tela (esticado) até o novo chegar, sem piscar. */
+    private fun oldBitmap(position: Int): Bitmap? =
+        bmpCache.snapshot().entries.lastOrNull { it.key.startsWith("$position|") }?.value
 
     /** Botão "x1": volta ao zoom padrão (no Refluxo, ao tamanho padrão do texto). */
     private fun resetSize() {
@@ -7640,6 +7704,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         inner class ImgVH(val root: View, val img: PageImageView) : RecyclerView.ViewHolder(root) {
             @Volatile
             var boundPos = -1
+            @Volatile var wantKey = "" // desenho pedido por último (os pedidos antigos são descartados)
         }
 
         override fun getItemViewType(position: Int): Int = if (fullPageItems) 1 else 0
@@ -7760,7 +7825,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
 
             h.img.colorFilter = if (night) invertFilter else null
             h.img.setBackgroundColor(if (night) Color.parseColor("#1A1A1A") else Color.WHITE)
-            h.img.setImageBitmap(null)
+            h.img.setImageBitmap(oldBitmap(position))
             h.boundPos = position
             h.img.setTile(null, 0, 0, null, "") // o pedaço nítido antigo não vale mais
 
@@ -7788,6 +7853,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             }
             val renderH = (renderW.toLong() * sz[1] / sz[0]).toInt().coerceAtLeast(1)
             val key = "$position|$renderW"
+            h.wantKey = key
             val hit = bmpCache.get(key)
             if (hit != null) {
                 h.img.setImageBitmap(hit)
@@ -7796,7 +7862,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             }
 
             renderExec.execute {
-                if (h.boundPos != position) return@execute
+                if (h.boundPos != position || h.wantKey != key) return@execute
                 var bmp: Bitmap? = null
                 synchronized(rendererLock) {
                     val rr = renderer
@@ -7829,6 +7895,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
                 renderW = Math.sqrt(RENDER_MAX_PIXELS.toDouble() * sz[0] / sz[1]).toInt().coerceAtLeast(1)
             }
             val key = "$position|$renderW"
+            h.wantKey = key
             val hit = bmpCache.get(key)
             if (hit != null) {
                 h.img.setImageBitmap(hit)
@@ -7841,7 +7908,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
             val name = if (cf != null) "" else (comicNames.getOrNull(position) ?: return)
             val srcW = sz[0]
             renderExec.execute {
-                if (h.boundPos != position) return@execute
+                if (h.boundPos != position || h.wantKey != key) return@execute
                 val bmp = try {
                     var sample = 1
                     while (srcW / (sample * 2) >= renderW) sample *= 2
