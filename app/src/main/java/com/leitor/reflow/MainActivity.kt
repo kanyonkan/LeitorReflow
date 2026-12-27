@@ -563,6 +563,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
     private lateinit var rowTwo: LinearLayout
     private lateinit var rowOne: LinearLayout
     private lateinit var centerBtnRef: Button
+    private lateinit var rotBtnRef: Button
     private val sizeBtns = ArrayList<Button>()
     private var openBtnMinH = 0
     private var swipeLock = false // quadrinhos e PDF Original: o deslizamento do dedo não troca de página
@@ -1800,6 +1801,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         centerBtnRef = centerBtn
         settingsBtn = makeBtn("Configu-\nrar") { showSettings() }
         val rotBtn = makeBtn("\u21BB") { rotateScreen() }
+        rotBtnRef = rotBtn
         rotBtn.textSize = 18f
         rotBtn.contentDescription = "Girar a tela 90° para a direita"
         rotBtn.layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(dp(2), 0, dp(2), 0) }
@@ -1814,10 +1816,14 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         ocrBtn = makeBtn("OCR") { startOcr() }
         reopenLastBtn = makeBtn("Reabrir\núltimo arquivo") { reopenLast() }
         reopenLastBtn.textSize = 12f
-        (reopenCurBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
-        (imgSwitchBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
+        (reopenCurBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.25f
+        (imgSwitchBtn.layoutParams as LinearLayout.LayoutParams).weight = 1f
         (ocrBtn.layoutParams as LinearLayout.LayoutParams).weight = 0.6f
-        (reopenLastBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.2f
+        (reopenLastBtn.layoutParams as LinearLayout.LayoutParams).weight = 1.25f
+        for (b in listOf(reopenCurBtn, imgSwitchBtn, reopenLastBtn)) {
+            b.textSize = 11f
+            b.setPadding(dp(1), 0, dp(1), 0)
+        }
         reopenCurBtn.visibility = View.GONE
         ocrBtn.visibility = View.GONE
         reopenLastBtn.visibility = View.GONE
@@ -2167,16 +2173,16 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         pageViewBtn.visibility = if (!noDoc && isPdf && reflowMode && scanFigs) View.VISIBLE else View.GONE
         layoutBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: têm o botão próprio (Troca)
         imgSwitchBtn.visibility = if (docIsImage && !noDoc) View.VISIBLE else View.GONE
-        // fotos: "Centralizar" vai para a 1ª fileira, entre A− e A+; nos demais tipos fica na 2ª fileira
-        if (docIsImage && !noDoc) {
-            if (centerBtnRef.parent !== rowOne) {
-                (centerBtnRef.parent as? ViewGroup)?.removeView(centerBtnRef)
-                rowOne.addView(centerBtnRef, rowOne.indexOfChild(sizeBtns[1]))
-            }
-        } else if (centerBtnRef.parent !== rowTwo) {
-            (centerBtnRef.parent as? ViewGroup)?.removeView(centerBtnRef)
-            rowTwo.addView(centerBtnRef, rowTwo.indexOfChild(layoutBtn) + 1)
-        }
+        // fotos: "Centralizar" fica na 2ª fileira entre "Troca" e "OCR"; nos demais tipos, depois de "Trocar pág"
+        val photos = docIsImage && !noDoc
+        (centerBtnRef.parent as? ViewGroup)?.removeView(centerBtnRef)
+        rowTwo.addView(centerBtnRef, if (photos) rowTwo.indexOfChild(ocrBtn) else rowTwo.indexOfChild(layoutBtn) + 1)
+        // nas fotos a 2ª fileira tem um botão a mais: letra, margens internas e "girar" um pouco menores
+        centerBtnRef.textSize = if (photos) 11f else 13f
+        centerBtnRef.setPadding(dp(if (photos) 1 else 4), 0, dp(if (photos) 1 else 4), 0)
+        (centerBtnRef.layoutParams as LinearLayout.LayoutParams).weight = if (photos) 0.85f else 0.8f
+        rotBtnRef.layoutParams.width = dp(if (photos) 40 else 44)
+        rotBtnRef.requestLayout()
         settingsBtn.visibility = if (docIsImage) View.GONE else View.VISIBLE // fotos: sem configurações
         newBtn.visibility = if ((!noDoc && docIsTxt) || (noDoc && txtHome)) View.VISIBLE else View.GONE // "Novo" e "Editar": só TXT
         editBtn.visibility = if (!noDoc && docIsTxt) View.VISIBLE else View.GONE
@@ -2229,7 +2235,7 @@ Em PDF no modo Original não é possível salvar a imagem diretamente com o toqu
         openBtn.requestLayout()
         themeBtn.text = if (night) "☀ Dia" else "☾ Noite"
         layoutBtn.text = if (isBook) "Trocar pág: Vertical" else "Trocar pág: Horizontal" // mostra para onde o toque leva
-        imgSwitchBtn.text = if (isBook) "Troca: Vertical" else "Troca: Horizontal"
+        imgSwitchBtn.text = if (isBook) "Troca:\nVertical" else "Troca:\nHorizontal"
     }
 
     private fun launchPicker() {
